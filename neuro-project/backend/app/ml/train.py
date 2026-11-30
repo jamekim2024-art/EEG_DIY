@@ -24,8 +24,9 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
 from backend.app.config import MODELS_DIR, config, ensure_data_dirs
-from backend.app.ml.dataset import build_synthetic_dataset
-from backend.app.ml.schemas import CLASS_LABELS, FEATURE_COLUMNS
+from backend.app.config import PROCESSED_DIR
+from backend.app.ml.dataset import build_recorded_dataset, build_synthetic_dataset
+from backend.app.ml.schemas import CLASS_LABELS, FEATURE_COLUMNS, FEATURE_SCHEMA_VERSION
 
 
 def _build_models() -> Dict[str, Pipeline]:
@@ -53,7 +54,13 @@ def _build_models() -> Dict[str, Pipeline]:
 
 def train_and_select() -> Dict:
     ensure_data_dirs()
-    X, y, groups = build_synthetic_dataset()
+    data_source = "synthetic"
+    X, y, groups, rec_note = build_recorded_dataset()
+    if X is not None and y is not None and groups is not None:
+        data_source = rec_note if rec_note == "recordings" else "recordings"
+    else:
+        X, y, groups = build_synthetic_dataset()
+        data_source = "synthetic"
     if len(np.unique(groups)) < 2:
         raise ValueError("Not enough groups for GroupKFold")
 
@@ -88,11 +95,28 @@ def train_and_select() -> Dict:
     model_path = MODELS_DIR / "model.joblib"
     meta_path = MODELS_DIR / "model_metadata.json"
     joblib.dump(best_model, model_path)
+    if data_source == "recordings" and X is not None:
+        import csv
+
+        feat_path = PROCESSED_DIR / f"features_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
+        with open(feat_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f, fieldnames=[*FEATURE_COLUMNS, "label", "session_id"]
+            )
+            writer.writeheader()
+            for i in range(len(y)):
+                row = {k: float(X[i, j]) for j, k in enumerate(FEATURE_COLUMNS)}
+                row["label"] = str(y[i])
+                row["session_id"] = str(groups[i])
+                writer.writerow(row)
+
     metadata = {
         "model_type": best_name,
         "training_date": datetime.now(timezone.utc).isoformat(),
+        "data_source": data_source,
+        "feature_schema_version": FEATURE_SCHEMA_VERSION,
         "feature_list": FEATURE_COLUMNS,
-        "classes": CLASS_LABELS,
+        "classes": list(sorted(set(y.tolist()))),
         "sampling_frequency": config.sampling_rate,
         "filter_config": {
             "highpass_hz": config.highpass_hz,

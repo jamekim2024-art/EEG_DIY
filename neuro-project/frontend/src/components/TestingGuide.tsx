@@ -40,7 +40,7 @@ export function TestingGuide() {
         <ol>
           <li>Close the serial plotter window, then click <strong>Connect hardware</strong> (COM5 or your port).</li>
           <li>
-            Check <strong>System status</strong>: Lead = connected, ADS1015 = detected, ~250 Hz sample rate.
+            Check <strong>System status</strong>: Lead = connected, ADS1015 = detected, ~500 Hz sample rate.
           </li>
           <li>
             Subject sits still, eyes closed 30 s — you should see alpha band rise in{" "}

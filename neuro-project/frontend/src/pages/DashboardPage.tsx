@@ -117,7 +117,7 @@ export function DashboardPage() {
           )}
 
           {prefs.sections.bands && (
-            <CollapsibleSection title="Frequency bands" subtitle="Relative power — theta, alpha, beta, gamma">
+            <CollapsibleSection title="Frequency bands" subtitle="Delta, theta, alpha, beta, gamma — toggle which bands to measure">
               <BandCards data={data} />
             </CollapsibleSection>
           )}

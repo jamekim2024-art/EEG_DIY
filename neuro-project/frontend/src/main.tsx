@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, NavLink, Route, Routes, Link } from "react-router-dom";
 import { DashboardPage } from "./pages/DashboardPage";
+import { ComparePage } from "./pages/ComparePage";
 import { DatasetPage, ResearchPage } from "./pages/ExtraPages";
 import { ModelPage } from "./pages/ModelPage";
 import "./styles.css";
@@ -16,6 +17,9 @@ function App() {
         <NavLink to="/" end className={({ isActive }) => (isActive ? "active" : undefined)}>
           Dashboard
         </NavLink>
+        <NavLink to="/compare" className={({ isActive }) => (isActive ? "active" : undefined)}>
+          Compare
+        </NavLink>
         <NavLink to="/dataset" className={({ isActive }) => (isActive ? "active" : undefined)}>
           Dataset
         </NavLink>
@@ -28,6 +32,7 @@ function App() {
       </nav>
       <Routes>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/compare" element={<ComparePage />} />
         <Route path="/dataset" element={<DatasetPage />} />
         <Route path="/model" element={<ModelPage />} />
         <Route path="/research" element={<ResearchPage />} />

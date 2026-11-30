@@ -20,9 +20,10 @@ export function LiveBiosignalChart({ data, mode, height = 300, onTryDemo }: Prop
     const series = mode === "raw" ? data.waveform?.raw : data.waveform?.filtered;
     const timeS = data.waveform?.time_s;
     if (!series?.length) return [];
+    const fs = data.waveform?.sample_rate ?? 500;
     const start = Math.max(0, series.length - 2000);
     return series.slice(start).map((v, i) => ({
-      t: timeS?.[start + i] ?? (start + i) / 250,
+      t: timeS?.[start + i] ?? (start + i) / fs,
       v,
     }));
   }, [data, mode]);

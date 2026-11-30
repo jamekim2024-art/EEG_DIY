@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 
 from backend.app.api.errors import to_http_error
-from backend.app.config import config
+from backend.app.config import RAW_DIR, config
+from backend.app.signal_processing.band_settings import ALL_BAND_KEYS, get_enabled_bands, set_enabled_bands
 from backend.app.firmware_upload import FirmwareUploadError, upload_esp32_firmware
 from backend.app.ml.train import train_and_select
 from backend.app.service import runtime
@@ -45,6 +47,18 @@ class EventRequest(BaseModel):
     instruction: str = ""
 
 
+class BandsRequest(BaseModel):
+    enabled: list[str]
+
+
+class RecordingLabelRequest(BaseModel):
+    label: str
+
+
+class PlaybackRequest(BaseModel):
+    session_id: str
+
+
 @router.get("/serial/ports")
 def serial_ports():
     from backend.app.firmware_upload import guess_esp32_port, list_serial_ports_detailed
@@ -71,14 +85,31 @@ def get_config():
         "sampling_rate": config.sampling_rate,
         "highpass_hz": config.highpass_hz,
         "lowpass_hz": config.lowpass_hz,
+        "delta": config.delta_band,
         "theta": config.theta_band,
         "alpha": config.alpha_band,
         "beta": config.beta_band,
         "gamma": config.gamma_band,
+        "enabled_bands": sorted(get_enabled_bands()),
+        "all_bands": list(ALL_BAND_KEYS),
         "window_seconds": config.window_seconds,
         "window_overlap": config.window_overlap,
         "mains_frequency": config.mains_frequency,
     }
+
+
+@router.get("/bands")
+def get_bands():
+    return {"enabled": sorted(get_enabled_bands()), "all": list(ALL_BAND_KEYS)}
+
+
+@router.post("/bands")
+def post_bands(req: BandsRequest):
+    try:
+        enabled = set_enabled_bands(req.enabled)
+        return {"enabled": sorted(enabled)}
+    except ValueError as exc:
+        raise to_http_error(exc, action="Bands") from exc
 
 
 @router.post("/connect/serial")
@@ -139,6 +170,61 @@ def recording_stop():
         return meta.to_dict() if meta else {"ok": True}
     except Exception as exc:
         raise to_http_error(exc, action="Recording stop") from exc
+
+
+@router.post("/recording/label")
+def recording_label(req: RecordingLabelRequest):
+    try:
+        label = runtime.set_recording_label(req.label)
+        return {"label": label}
+    except Exception as exc:
+        raise to_http_error(exc, action="Recording label") from exc
+
+
+@router.get("/sessions/{session_id}/download")
+def download_session(session_id: str):
+    path = RAW_DIR / f"{session_id}.csv"
+    if not path.exists():
+        raise to_http_error(ValueError("Session not found"), action="Download")
+    return FileResponse(path, filename=f"{session_id}.csv", media_type="text/csv")
+
+
+@router.post("/playback/load")
+def playback_load(req: PlaybackRequest):
+    try:
+        runtime.connect_playback(req.session_id)
+        return {"ok": True, "session_id": req.session_id, "playback_mode": True}
+    except Exception as exc:
+        raise to_http_error(exc, action="Playback") from exc
+
+
+@router.post("/playback/pause")
+def playback_pause():
+    if runtime.playback:
+        runtime.playback.pause()
+    return {"ok": True, "paused": True}
+
+
+@router.post("/playback/resume")
+def playback_resume():
+    if runtime.playback:
+        runtime.playback.resume()
+    return {"ok": True, "paused": False}
+
+
+@router.post("/compare/start")
+def compare_start(req: PlaybackRequest):
+    try:
+        runtime.start_compare_playback(req.session_id)
+        return {"ok": True, "session_id": req.session_id}
+    except Exception as exc:
+        raise to_http_error(exc, action="Compare start") from exc
+
+
+@router.post("/compare/stop")
+def compare_stop():
+    runtime.stop_compare_playback()
+    return {"ok": True}
 
 
 @router.post("/experiment/start")

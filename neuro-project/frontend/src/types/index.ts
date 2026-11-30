@@ -1,5 +1,7 @@
 export type LivePayload = {
   timestamp?: number;
+  enabled_bands?: string[];
+  playback?: LivePayload & { participant?: string; session_id?: string };
   bands?: Record<string, { absolute: number; relative: number }>;
   baselineChange?: Record<string, number>;
   prediction?: string;
@@ -22,5 +24,9 @@ export type SystemStatus = {
   led_active?: boolean;
   demo_mode: boolean;
   simulation_mode: boolean;
+  playback_mode?: boolean;
   recording: boolean;
+  recording_label?: string;
+  enabled_bands?: string[];
+  compare_playback_active?: boolean;
 };

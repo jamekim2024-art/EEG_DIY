@@ -24,7 +24,9 @@ def compute_signal_quality(
         else:
             score -= 15
 
-    target = 250.0
+    from backend.app.config import config
+
+    target = config.sampling_rate
     if effective_hz > 0:
         ratio = effective_hz / target
         if ratio < 0.7:
@@ -34,7 +36,7 @@ def compute_signal_quality(
     else:
         score -= 20
 
-    if sample_count < int(0.5 * 250):
+    if sample_count < int(0.5 * target):
         score -= 10
 
     return max(0, min(100, int(score)))

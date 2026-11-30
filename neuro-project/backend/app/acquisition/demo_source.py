@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from backend.app.acquisition.base_source import BaseSignalSource
 from backend.app.acquisition.parser import Sample
@@ -18,9 +18,15 @@ class DemoSyntheticSource(BaseSignalSource):
 
     MODES = ("alpha", "beta", "gamma", "blink", "noise")
 
-    def __init__(self, mode: str = "alpha", buffer: Optional[SampleBuffer] = None) -> None:
+    def __init__(
+        self,
+        mode: str = "alpha",
+        buffer: Optional[SampleBuffer] = None,
+        on_sample: Optional[Callable[[Sample], None]] = None,
+    ) -> None:
         self.mode = mode if mode in self.MODES else "alpha"
         self.buffer = buffer or SampleBuffer()
+        self.on_sample = on_sample
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._connected = False
@@ -85,6 +91,8 @@ class DemoSyntheticSource(BaseSignalSource):
                 lead_off=False,
             )
             self.buffer.append(sample)
+            if self.on_sample:
+                self.on_sample(sample)
             self._sample_idx += 1
             next_t += interval
             sleep = next_t - time.time()

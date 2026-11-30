@@ -41,6 +41,7 @@ def extract_features(x: np.ndarray, realtime: bool = True) -> Dict[str, float]:
     alpha_abs = bands["alpha"]["absolute"]
     beta_abs = bands["beta"]["absolute"]
     theta_abs = bands["theta"]["absolute"]
+    delta_abs = bands["delta"]["absolute"]
 
     return {
         "mean": mean,
@@ -49,10 +50,12 @@ def extract_features(x: np.ndarray, realtime: bool = True) -> Dict[str, float]:
         "peak_to_peak": ptp,
         "variance": var,
         "zero_crossing_rate": zcr,
+        "delta_absolute": bands["delta"]["absolute"],
         "theta_absolute": bands["theta"]["absolute"],
         "alpha_absolute": bands["alpha"]["absolute"],
         "beta_absolute": bands["beta"]["absolute"],
         "gamma_absolute": bands["gamma"]["absolute"],
+        "delta_relative": bands["delta"]["relative"],
         "theta_relative": bands["theta"]["relative"],
         "alpha_relative": bands["alpha"]["relative"],
         "beta_relative": bands["beta"]["relative"],

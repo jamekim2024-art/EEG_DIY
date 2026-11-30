@@ -16,21 +16,22 @@ MODELS_DIR = DATA_DIR / "models"
 
 @dataclass
 class AppConfig:
-    sampling_rate: float = 250.0
+    sampling_rate: float = 500.0
     serial_baud: int = 115200
     serial_port: str = "COM5"
     buffer_seconds: float = 30.0
 
-    highpass_hz: float = 1.0
+    highpass_hz: float = 0.5
     lowpass_hz: float = 45.0
     mains_frequency: float = 50.0
     use_notch: bool = False
 
+    delta_band: Tuple[float, float] = (0.5, 4.0)
     theta_band: Tuple[float, float] = (4.0, 8.0)
     alpha_band: Tuple[float, float] = (8.0, 13.0)
     beta_band: Tuple[float, float] = (13.0, 30.0)
     gamma_band: Tuple[float, float] = (30.0, 45.0)
-    spectrum_min_hz: float = 1.0
+    spectrum_min_hz: float = 0.5
     spectrum_max_hz: float = 45.0
 
     window_seconds: float = 2.0
@@ -47,7 +48,7 @@ class AppConfig:
     demo_mode: bool = False
 
     band_names: Tuple[str, ...] = field(
-        default_factory=lambda: ("theta", "alpha", "beta", "gamma")
+        default_factory=lambda: ("delta", "theta", "alpha", "beta", "gamma")
     )
 
 

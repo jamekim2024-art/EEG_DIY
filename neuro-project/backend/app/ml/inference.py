@@ -10,7 +10,7 @@ import joblib
 import numpy as np
 
 from backend.app.config import MODELS_DIR
-from backend.app.ml.schemas import CLASS_LABELS, FEATURE_COLUMNS
+from backend.app.ml.schemas import CLASS_LABELS, FEATURE_COLUMNS, FEATURE_SCHEMA_VERSION
 from backend.app.signal_processing.artifacts import ArtifactResult, artifact_to_dict
 from backend.app.signal_processing.band_power import calculate_band_powers
 from backend.app.signal_processing.features import extract_features
@@ -37,7 +37,9 @@ class InferenceEngine:
 
     def set_baseline_bands(self, bands: Dict) -> None:
         self.baseline_bands = {
-            k: bands[k]["absolute"] for k in ("theta", "alpha", "beta", "gamma") if k in bands
+            k: bands[k]["absolute"]
+            for k in ("delta", "theta", "alpha", "beta", "gamma")
+            if k in bands
         }
 
     def predict_window(
@@ -58,7 +60,9 @@ class InferenceEngine:
         confidence = 0.0
         probabilities = {c: 0.0 for c in CLASS_LABELS}
 
-        if self.model and feats and not artifact.detected:
+        meta_version = int(self.metadata.get("feature_schema_version", 1))
+        model_ok = meta_version == FEATURE_SCHEMA_VERSION
+        if self.model and feats and not artifact.detected and model_ok:
             vec = np.array([[feats.get(k, 0.0) for k in FEATURE_COLUMNS]], dtype=float)
             prediction = str(self.model.predict(vec)[0])
             if hasattr(self.model, "predict_proba"):
@@ -68,7 +72,7 @@ class InferenceEngine:
                     probabilities[str(cls)] = float(p)
                 confidence = float(max(probs))
 
-        post_abs = {k: bands[k]["absolute"] for k in ("theta", "alpha", "beta", "gamma")}
+        post_abs = {k: bands[k]["absolute"] for k in ("delta", "theta", "alpha", "beta", "gamma")}
         changes = baseline_changes(self.baseline_bands, post_abs) if self.baseline_bands else {}
 
         return {

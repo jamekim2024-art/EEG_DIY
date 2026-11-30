@@ -18,6 +18,14 @@ def _dominant_band(freqs, psd, band):
     return float(np.trapz(psd[mask], freqs[mask]))
 
 
+def test_2hz_delta_dominates():
+    x = _sine(2.0, seconds=6.0)
+    y = preprocess_signal(x, realtime=False)
+    freqs, psd = calculate_psd(y)
+    bands = calculate_band_powers(freqs, psd)
+    assert bands["delta"]["absolute"] > bands["theta"]["absolute"]
+
+
 def test_10hz_alpha_dominates():
     x = _sine(10.0)
     y = preprocess_signal(x, realtime=False)

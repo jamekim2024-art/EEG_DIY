@@ -1,48 +1,108 @@
+import { useCallback, useEffect, useState } from "react";
+import { apiGet, apiPost } from "../hooks/useLiveStream";
 import type { LivePayload } from "../types";
 
 const BANDS = [
+  { key: "delta", label: "Delta", range: "0.5–4 Hz", color: "#c084fc" },
   { key: "theta", label: "Theta", range: "4–8 Hz", color: "#818cf8" },
   { key: "alpha", label: "Alpha", range: "8–13 Hz", color: "#38bdf8" },
   { key: "beta", label: "Beta", range: "13–30 Hz", color: "#34d399" },
   { key: "gamma", label: "Gamma", range: "30–45 Hz", color: "#fbbf24", warn: true },
 ];
 
-export function BandCards({ data }: { data: LivePayload }) {
+export function BandCards({
+  data,
+  showToggles = true,
+}: {
+  data: LivePayload;
+  showToggles?: boolean;
+}) {
+  const [enabled, setEnabled] = useState<string[]>(
+  data.enabled_bands ?? BANDS.map((b) => b.key)
+  );
+
+  useEffect(() => {
+    if (data.enabled_bands?.length) {
+      setEnabled(data.enabled_bands);
+    }
+  }, [data.enabled_bands]);
+
+  const toggleBand = useCallback(
+    async (key: string) => {
+      const next = enabled.includes(key)
+        ? enabled.filter((k) => k !== key)
+        : [...enabled, key];
+      if (next.length === 0) return;
+      try {
+        const res = (await apiPost("/bands", { enabled: next })) as { enabled: string[] };
+        setEnabled(res.enabled);
+      } catch {
+        /* toast handled elsewhere */
+      }
+    },
+    [enabled]
+  );
+
   const hasData = Boolean(data.bands && Object.keys(data.bands).length);
   if (!hasData) {
     return <p className="muted center">Waiting for band power data…</p>;
   }
 
   return (
-    <div className="band-grid">
-      {BANDS.map((b) => {
-        const band = data.bands?.[b.key];
-        const rel = band ? Math.round(band.relative * 100) : 0;
-        const change = data.baselineChange?.[b.key];
-        return (
-          <div className="band-card" key={b.key} style={{ borderTopColor: b.color }}>
-            <div className="band-top">
-              <span className="band-title">{b.label}</span>
-              <span className="band-range">{b.range}</span>
-            </div>
-            <div className="band-value">{rel}%</div>
-            <div className="band-bar">
-              <div className="band-bar-fill" style={{ width: `${Math.min(100, rel)}%`, background: b.color }} />
-            </div>
-            <div className="band-sub">
-              Absolute: {band?.absolute?.toFixed(3) ?? "—"}
-              {change !== undefined && (
-                <span className={change >= 0 ? "up" : "down"}>
-                  {" "}
-                  · {change >= 0 ? "+" : ""}
-                  {change.toFixed(0)}% vs baseline
-                </span>
+    <div className="band-section">
+      {showToggles && (
+        <p className="hint band-hint">
+          Toggle bands to measure and display only the ranges you need. Relative power sums over enabled bands.
+        </p>
+      )}
+      <div className="band-grid">
+        {BANDS.map((b) => {
+          const active = enabled.includes(b.key);
+          const band = data.bands?.[b.key];
+          const rel = active && band ? Math.round(band.relative * 100) : 0;
+          const change = data.baselineChange?.[b.key];
+          return (
+            <div
+              className={`band-card ${active ? "" : "band-disabled"}`}
+              key={b.key}
+              style={{ borderTopColor: b.color }}
+            >
+              <div className="band-top">
+                {showToggles ? (
+                  <label className="band-toggle">
+                    <input type="checkbox" checked={active} onChange={() => toggleBand(b.key)} />
+                    <span className="band-title">{b.label}</span>
+                  </label>
+                ) : (
+                  <span className="band-title">{b.label}</span>
+                )}
+                <span className="band-range">{b.range}</span>
+              </div>
+              <div className="band-value">{rel}%</div>
+              <div className="band-bar">
+                <div
+                  className="band-bar-fill"
+                  style={{ width: `${Math.min(100, rel)}%`, background: b.color, opacity: active ? 1 : 0.25 }}
+                />
+              </div>
+              <div className="band-sub">
+                Absolute: {band?.absolute?.toFixed(3) ?? "—"}
+                {change !== undefined && active && (
+                  <span className={change >= 0 ? "up" : "down"}>
+                    {" "}
+                    · {change >= 0 ? "+" : ""}
+                    {change.toFixed(0)}% vs baseline
+                  </span>
+                )}
+              </div>
+              {b.key === "delta" && active && (
+                <div className="warn subtle">Short windows resolve delta coarsely below ~1 Hz.</div>
               )}
+              {b.warn && active && <div className="warn">High frequency — may include muscle noise</div>}
             </div>
-            {b.warn && <div className="warn">High frequency — may include muscle noise</div>}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -93,15 +153,14 @@ export function StatusPanel({
       ))}
       {!status.ads1015_detected && Boolean(status.esp32_connected) && !simulation && !status.fallback_mode && (
         <div className="ads-help">
-          <strong>ADS1015 not detected</strong> — the module LED is often dim or missing; that does not mean it is dead. Check:
+          <strong>ADS1015 not detected</strong> — check:
           <ul>
-            <li>VDD → ESP32 <strong>GPIO19</strong> (firmware 3.3V) or ESP32 <strong>3.3V</strong> pin — never 5V</li>
-            <li>GND → ESP32 GND (common with AD8232 + LM358)</li>
-            <li>SDA → GPIO<strong>21</strong>, SCL → GPIO<strong>22</strong> (firmware also retries swapped)</li>
+            <li>VDD → ESP32 <strong>3.3 V</strong> pin — never 5 V</li>
+            <li>GND → ESP32 GND (common with AD8232)</li>
+            <li>SDA → GPIO<strong>21</strong>, SCL → GPIO<strong>22</strong></li>
             <li>ADDR → <strong>GND</strong> (address 0x48)</li>
-            <li>Use <strong>Connect hardware</strong> on the ESP32 COM port — Demo mode does not talk to the chip</li>
+            <li>Signal: AD8232 OUT → 1 kΩ → ADS1015 A0 (+ 10 nF to GND)</li>
           </ul>
-          <p className="hint">Re-upload firmware after wiring, then reset the ESP32. See neuro-project/docs/ADS1015_WIRING.md</p>
         </div>
       )}
       <p className="safety">Educational research prototype. Not a medical device.</p>
@@ -156,4 +215,54 @@ export function ArtifactPanel({ data }: { data: LivePayload }) {
       ))}
     </ul>
   );
+}
+
+export function BandCompareChart({
+  live,
+  saved,
+  enabled,
+}: {
+  live: LivePayload;
+  saved: LivePayload;
+  enabled: string[];
+}) {
+  const keys = BANDS.map((b) => b.key).filter((k) => enabled.includes(k));
+  if (!keys.length) return null;
+  const max = 100;
+  return (
+    <div className="compare-bars">
+      {keys.map((k) => {
+        const l = Math.round((live.bands?.[k]?.relative ?? 0) * 100);
+        const s = Math.round((saved.bands?.[k]?.relative ?? 0) * 100);
+        const meta = BANDS.find((b) => b.key === k);
+        return (
+          <div className="compare-bar-row" key={k}>
+            <span className="compare-bar-label">{meta?.label ?? k}</span>
+            <div className="compare-bar-pair">
+              <div className="compare-bar-track" title="Saved subject">
+                <div className="compare-bar-fill saved" style={{ width: `${(s / max) * 100}%` }} />
+              </div>
+              <div className="compare-bar-track" title="Live subject">
+                <div className="compare-bar-fill live" style={{ width: `${(l / max) * 100}%` }} />
+              </div>
+            </div>
+            <span className="compare-bar-nums">
+              {s}% / {l}%
+            </span>
+          </div>
+        );
+      })}
+      <p className="hint">Left bar per row = saved · right bar = live</p>
+    </div>
+  );
+}
+
+export function useSessionList() {
+  const [sessions, setSessions] = useState<
+    { session_id: string; participant_alias?: string; sample_count?: number }[]
+  >([]);
+  useEffect(() => {
+    apiGet("/sessions").then((s) => setSessions(s as typeof sessions));
+  }, []);
+  return sessions;
 }

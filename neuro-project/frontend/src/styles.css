@@ -741,3 +741,35 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 @media (max-width: 900px) {
   .model-layout { grid-template-columns: 1fr; }
 }
+
+.band-disabled { opacity: 0.55; }
+.band-toggle { display: flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.band-hint { margin: 0 0 0.75rem; font-size: 0.85rem; }
+.warn.subtle { color: var(--text-muted); }
+
+.label-chip-row { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem; }
+.btn.chip { padding: 0.25rem 0.5rem; font-size: 0.75rem; border-radius: 6px; }
+.btn.chip.active { background: var(--accent); color: #fff; }
+
+.compare-page { max-width: 1400px; margin: 0 auto; padding: 1rem 1.25rem 2rem; }
+.compare-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
+.compare-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.compare-pane { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; min-height: 280px; }
+.compare-pane h2 { margin: 0 0 0.25rem; font-size: 1.1rem; }
+.pane-meta { font-size: 0.82rem; color: var(--text-muted); margin: 0 0 0.75rem; }
+.compare-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem; margin-bottom: 1rem; }
+.compare-summary { margin-top: 1rem; }
+.compare-bars { display: flex; flex-direction: column; gap: 0.65rem; }
+.compare-bar-row { display: grid; grid-template-columns: 4.5rem 1fr 4.5rem; gap: 0.5rem; align-items: center; }
+.compare-bar-pair { display: flex; flex-direction: column; gap: 0.25rem; }
+.compare-bar-track { height: 8px; background: #334155; border-radius: 999px; overflow: hidden; }
+.compare-bar-fill.saved { height: 100%; background: #a78bfa; }
+.compare-bar-fill.live { height: 100%; background: #38bdf8; }
+.compare-bar-nums { font-size: 0.75rem; color: var(--text-muted); text-align: right; }
+.session-table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+.session-table th, .session-table td { padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; }
+.session-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+@media (max-width: 900px) {
+  .compare-panes { grid-template-columns: 1fr; }
+}

@@ -5,7 +5,7 @@ type Props = {
   simulation: boolean;
 };
 
-/** Mirrors ESP32 GPIO2 LED + GPIO4 buzzer (lead-off alarm). */
+/** Mirrors ESP32 GPIO25 LED + GPIO26 buzzer (short lead-off beep). */
 export function BuzzerPanel({ status, simulation }: Props) {
   const hardware = Boolean(status?.esp32_connected && !simulation);
   const leadOff = status?.lead_status === "disconnected" || status?.lead_status === "off";
@@ -54,7 +54,7 @@ export function BuzzerPanel({ status, simulation }: Props) {
           <div className="alert-state">{buzzerOn ? "SOUNDING" : "Silent"}</div>
           <p className="alert-detail">
             {buzzerOn
-              ? "Lead-off detected — re-seat electrodes. Buzzer on GPIO4."
+              ? "Lead-off detected — re-seat electrodes. Short beep on GPIO26."
               : "Leads OK — buzzer is off."}
           </p>
         </div>
@@ -66,7 +66,7 @@ export function BuzzerPanel({ status, simulation }: Props) {
           <div className="alert-label">Status LED</div>
           <div className="alert-state">{ledOn ? "ON" : "OFF"}</div>
           <p className="alert-detail">
-            {ledOn ? "Good contact — GPIO2 LED lit." : "Lead-off — LED off while buzzer sounds."}
+            {ledOn ? "Good contact — GPIO25 LED lit." : "Lead-off — LED off; brief buzzer pulse."}
           </p>
         </div>
       </div>

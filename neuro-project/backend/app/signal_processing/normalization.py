@@ -14,7 +14,7 @@ def baseline_changes(
     baseline_bands: Dict[str, float],
     post_bands: Dict[str, float],
 ) -> Dict[str, float]:
-    keys = ("theta", "alpha", "beta", "gamma")
+    keys = ("delta", "theta", "alpha", "beta", "gamma")
     return {
         k: percent_change(post_bands.get(k, 0.0), baseline_bands.get(k, 0.0))
         for k in keys

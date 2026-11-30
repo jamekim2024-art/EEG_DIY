@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { SectionKey, DashboardPrefs } from "../hooks/useDashboardPrefs";
 import { apiPost } from "../hooks/useLiveStream";
 import { ConnectionBar } from "./ConnectionBar";
@@ -49,6 +50,10 @@ export function DashboardSidebar({
   }
 
   const actionsDisabled = backendOnline === false;
+  const [subjectName, setSubjectName] = useState("subject_a");
+
+  const setLabel = (label: string) =>
+    safeAction(`Label: ${label || "cleared"}`, "/recording/label", { label });
 
   return (
     <aside className={`dash-sidebar ${prefs.sidebarOpen ? "open" : "closed"}`}>
@@ -121,9 +126,40 @@ export function DashboardSidebar({
       </div>
 
       <div className="card">
-        <h3 className="card-title">Actions</h3>
+        <h3 className="card-title">Recording &amp; labels</h3>
+        <label className="field">
+          <span>Subject name</span>
+          <input
+            type="text"
+            value={subjectName}
+            onChange={(e) => setSubjectName(e.target.value)}
+            placeholder="participant alias"
+          />
+        </label>
+        <div className="label-chip-row">
+          {["BLINK", "EYES_OPEN", "EYES_CLOSED", "REST", ""].map((l) => (
+            <button
+              key={l || "clear"}
+              type="button"
+              className={`btn chip ${status?.recording_label === l ? "active" : "ghost"}`}
+              disabled={actionsDisabled}
+              onClick={() => setLabel(l)}
+            >
+              {l || "Clear label"}
+            </button>
+          ))}
+        </div>
         <div className="btn-stack">
-          <button className="btn secondary" disabled={actionsDisabled} onClick={() => safeAction("Recording started", "/recording/start", {})}>
+          <button
+            className="btn secondary"
+            disabled={actionsDisabled}
+            onClick={() =>
+              safeAction("Recording started", "/recording/start", {
+                participant_alias: subjectName,
+                protocol: "manual",
+              })
+            }
+          >
             Start recording
           </button>
           <button className="btn ghost" disabled={actionsDisabled} onClick={() => safeAction("Recording stopped", "/recording/stop")}>

@@ -1,7 +1,7 @@
 /*
  * ESP32-WROOM-32 — Biosignal acquisition (neuro-project)
+ * Pin map per EEG_Hardware_Cursor.md revision 1
  * CSV: timestamp_us,raw,voltage,lead_off
- * If ADS1015 missing: FALLBACK mode (synthetic waveform + real lead-off/buzzer)
  */
 
 #include <Arduino.h>
@@ -12,15 +12,16 @@
 static const int PIN_SDA = 21;
 static const int PIN_SCL = 22;
 static const int PIN_LO_PLUS = 32;
-static const int PIN_LO_MINUS = 34;
-static const int PIN_LED = 2;
-static const int PIN_BUZZER = 4;
-static const int PIN_ADS_VDD = 19;  // 3.3V to ADS1015 VDD (firmware-powered)
+static const int PIN_LO_MINUS = 33;
+static const int PIN_AD8232_SDN = 27;
+static const int PIN_LED = 25;
+static const int PIN_BUZZER = 26;
 
-static const uint32_t SAMPLE_RATE_HZ = 250;
+static const uint32_t SAMPLE_RATE_HZ = 500;
 static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
 static const uint32_t HEARTBEAT_INTERVAL_MS = 5000;
-static const uint32_t I2C_HZ = 50000UL;
+static const uint32_t I2C_HZ = 100000UL;
+static const uint32_t LEAD_OFF_BEEP_MS = 180;
 
 static const uint8_t ADS_ADDRS[] = {0x48, 0x49, 0x4A, 0x4B};
 
@@ -34,6 +35,8 @@ static uint32_t lastHeartbeatMs = 0;
 static uint32_t sampleCount = 0;
 static bool acquisitionEnabled = false;
 static bool adsFallbackMode = false;
+static bool prevLeadOff = false;
+static uint32_t buzzerUntilMs = 0;
 
 static void diag(const char *msg) {
   Serial.print(F("# "));
@@ -46,12 +49,6 @@ static void setStatusLED(bool on) {
 
 static void setBuzzer(bool on) {
   digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
-}
-
-static void powerAds1015() {
-  pinMode(PIN_ADS_VDD, OUTPUT);
-  digitalWrite(PIN_ADS_VDD, HIGH);  // stay HIGH — do not short against 3.3V rail
-  diag("ADS1015 power ON (GPIO19 = 3.3V). Also OK to use ESP32 3.3V pin for VDD.");
 }
 
 static void printHexAddr(uint8_t addr) {
@@ -110,7 +107,6 @@ static void scanI2C() {
   }
   if (found == 0) {
     diag("I2C scan: no devices — check VDD=3.3V, GND, SDA/SCL, ADDR");
-    diag("ADS1015 LED is often dim or missing; I2C scan is the real power check");
   } else {
     Serial.print(F("# I2C scan: "));
     Serial.print(found);
@@ -123,6 +119,7 @@ static bool tryBeginAds(uint8_t addr) {
     if (ads.begin(addr, &Wire)) {
       adsI2cAddr = addr;
       ads.setGain(GAIN_ONE);
+      ads.setDataRate(RATE_ADS1015_1600SPS);
       return true;
     }
     delay(40);
@@ -165,8 +162,8 @@ static bool initAds1015() {
 static void startFallbackMode() {
   adsFallbackMode = true;
   diag("mode=fallback");
-  diag("ADS1015 not found — FALLBACK: synthetic waveform @ 250 Hz");
-  diag("Lead-off, LED, buzzer still work (GPIO32/34). Fix I2C when ready.");
+  diag("ADS1015 not found — FALLBACK: synthetic waveform @ 500 Hz");
+  diag("Lead-off, LED, buzzer still work (GPIO32/33). Fix I2C when ready.");
   diag("Power: ADS1015 VDD must be ESP32 3.3V (not 5V). ADDR -> GND.");
 }
 
@@ -196,21 +193,42 @@ static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool le
 #endif
 }
 
+static void updateLeadFeedback(bool leadOff) {
+  if (leadOff) {
+    setStatusLED(false);
+  } else {
+    setStatusLED(true);
+  }
+
+  const uint32_t nowMs = millis();
+  if (leadOff && !prevLeadOff) {
+    setBuzzer(true);
+    buzzerUntilMs = nowMs + LEAD_OFF_BEEP_MS;
+  }
+  if (buzzerUntilMs != 0 && nowMs >= buzzerUntilMs) {
+    setBuzzer(false);
+    buzzerUntilMs = 0;
+  }
+  prevLeadOff = leadOff;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
 
   pinMode(PIN_LO_PLUS, INPUT);
   pinMode(PIN_LO_MINUS, INPUT);
+  pinMode(PIN_AD8232_SDN, OUTPUT);
+  digitalWrite(PIN_AD8232_SDN, HIGH);
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_BUZZER, OUTPUT);
   setStatusLED(false);
   setBuzzer(false);
 
-  diag("neuro-project ESP32 firmware");
+  diag("neuro-project ESP32 firmware (hardware rev 1)");
   diag("Educational prototype — NOT a medical device");
+  diag("ADS1015 VDD: wire module VDD to ESP32 3.3V pin");
 
-  powerAds1015();
   delay(150);
 
   if (initAds1015()) {
@@ -220,7 +238,7 @@ void setup() {
     startFallbackMode();
   }
 
-  diag("Sample rate target: 250 Hz");
+  diag("Sample rate target: 500 Hz (ADS1015 conversion 1600 SPS)");
   Serial.println(F("# timestamp_us,raw,voltage,lead_off"));
 
   acquisitionEnabled = true;
@@ -248,14 +266,7 @@ void loop() {
     }
 
     emitSample(nowUs, raw, voltage, leadOff);
-
-    if (leadOff) {
-      setStatusLED(false);
-      setBuzzer(true);
-    } else {
-      setStatusLED(true);
-      setBuzzer(false);
-    }
+    updateLeadFeedback(leadOff);
 
     sampleCount++;
     nextSampleUs += SAMPLE_INTERVAL_US;
