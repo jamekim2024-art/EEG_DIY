@@ -42,7 +42,9 @@ class AppConfig:
     recovery_seconds: float = 3.0
 
     hardware_version: str = "AD8232+ADS1015+ESP32"
-    ui_update_hz: float = 15.0
+    ui_update_hz: float = 8.0
+    ui_waveform_max_points: int = 600
+    ui_waveform_seconds: float = 8.0
     analysis_update_hz: float = 1.5
 
     demo_mode: bool = False

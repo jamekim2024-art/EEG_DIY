@@ -14,7 +14,7 @@ const port = process.env.NEURO_SERIAL_PORT || "COM5";
 const env = {
   ...process.env,
   PYTHONUNBUFFERED: "1",
-  NEURO_AUTO_CONNECT: process.env.NEURO_AUTO_CONNECT || "serial",
+  NEURO_AUTO_CONNECT: process.env.NEURO_AUTO_CONNECT || "",
   NEURO_SERIAL_PORT: port,
 };
 

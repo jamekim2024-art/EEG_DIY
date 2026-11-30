@@ -9,6 +9,8 @@ export type ModelMetrics = {
 export type ModelMetadata = {
   model_type: string;
   training_date: string;
+  data_source?: string;
+  session_ids?: string[];
   feature_list: string[];
   classes: string[];
   sampling_frequency: number;

@@ -43,6 +43,13 @@ def test_diag_fallback_heartbeat():
     assert d == {"ads_detected": False, "fallback_mode": True}
 
 
+def test_diag_status_line():
+    d = parse_firmware_diag("# status ads=1 fallback=0 lead=0")
+    assert d == {"ads_detected": True, "fallback_mode": False, "lead_off": False}
+    d2 = parse_firmware_diag("# status ads=0 fallback=1 lead=1")
+    assert d2 == {"ads_detected": False, "fallback_mode": True, "lead_off": True}
+
+
 def test_diag_unrelated():
     assert parse_firmware_diag("# Sample rate target: 250 Hz") is None
     assert parse_firmware_diag("123,1,1.0,0") is None

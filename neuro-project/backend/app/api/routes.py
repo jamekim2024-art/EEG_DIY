@@ -59,6 +59,12 @@ class PlaybackRequest(BaseModel):
     session_id: str
 
 
+class TrainRequest(BaseModel):
+    session_ids: list[str] = []
+    labels: dict[str, str] = {}
+    allow_synthetic: bool = False
+
+
 @router.get("/serial/ports")
 def serial_ports():
     from backend.app.firmware_upload import guess_esp32_port, list_serial_ports_detailed
@@ -181,19 +187,95 @@ def recording_label(req: RecordingLabelRequest):
         raise to_http_error(exc, action="Recording label") from exc
 
 
+def _safe_session_id(session_id: str) -> str:
+    import re
+
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", session_id or ""):
+        raise ValueError("Invalid session id")
+    return session_id
+
+
+@router.get("/sessions")
+def list_sessions():
+    try:
+        return runtime.recording.list_sessions()
+    except Exception as exc:
+        raise to_http_error(exc, action="Sessions list") from exc
+
+
+@router.get("/sessions/training")
+def sessions_training():
+    from backend.app.ml.session_labels import list_sessions_for_training
+
+    try:
+        return list_sessions_for_training()
+    except Exception as exc:
+        raise to_http_error(exc, action="Sessions training") from exc
+
+
+@router.get("/sessions/{session_id}")
+def get_session(session_id: str):
+    from backend.app.ml.session_labels import session_training_row
+
+    try:
+        sid = _safe_session_id(session_id)
+        return session_training_row(sid)
+    except FileNotFoundError as exc:
+        raise to_http_error(exc, action="Session") from exc
+    except Exception as exc:
+        raise to_http_error(exc, action="Session") from exc
+
+
+@router.delete("/sessions/{session_id}")
+def delete_session(session_id: str):
+    try:
+        sid = _safe_session_id(session_id)
+        if runtime.playback_mode and getattr(runtime.playback, "session_id", None) == sid:
+            runtime.disconnect()
+        runtime.recording.delete_session(sid)
+        return {"ok": True, "session_id": sid}
+    except Exception as exc:
+        raise to_http_error(exc, action="Delete session") from exc
+
+
+@router.get("/sessions/{session_id}/download/csv")
+def download_session_csv(session_id: str):
+    try:
+        sid = _safe_session_id(session_id)
+        path = RAW_DIR / f"{sid}.csv"
+        if not path.exists():
+            raise ValueError("Session not found")
+        return FileResponse(path, filename=f"{sid}.csv", media_type="text/csv")
+    except Exception as exc:
+        raise to_http_error(exc, action="Download") from exc
+
+
+@router.get("/sessions/{session_id}/download/json")
+def download_session_json(session_id: str):
+    try:
+        sid = _safe_session_id(session_id)
+        path = RAW_DIR / f"{sid}.json"
+        if not path.exists():
+            raise ValueError("Metadata not found for this session")
+        return FileResponse(path, filename=f"{sid}.json", media_type="application/json")
+    except Exception as exc:
+        raise to_http_error(exc, action="Download") from exc
+
+
 @router.get("/sessions/{session_id}/download")
 def download_session(session_id: str):
-    path = RAW_DIR / f"{session_id}.csv"
-    if not path.exists():
-        raise to_http_error(ValueError("Session not found"), action="Download")
-    return FileResponse(path, filename=f"{session_id}.csv", media_type="text/csv")
+    return download_session_csv(session_id)
 
 
 @router.post("/playback/load")
 def playback_load(req: PlaybackRequest):
     try:
-        runtime.connect_playback(req.session_id)
-        return {"ok": True, "session_id": req.session_id, "playback_mode": True}
+        sid = _safe_session_id(req.session_id)
+        csv_path = RAW_DIR / f"{sid}.csv"
+        if not csv_path.exists():
+            raise FileNotFoundError(f"No recording file for session {sid}")
+        snapshot = runtime.connect_playback(sid)
+        return {"ok": True, "playback_mode": True, "session_id": sid, **snapshot}
     except Exception as exc:
         raise to_http_error(exc, action="Playback") from exc
 
@@ -215,8 +297,12 @@ def playback_resume():
 @router.post("/compare/start")
 def compare_start(req: PlaybackRequest):
     try:
-        runtime.start_compare_playback(req.session_id)
-        return {"ok": True, "session_id": req.session_id}
+        sid = _safe_session_id(req.session_id)
+        csv_path = RAW_DIR / f"{sid}.csv"
+        if not csv_path.exists():
+            raise FileNotFoundError(f"No recording file for session {sid}")
+        snapshot = runtime.start_compare_playback(sid)
+        return {"ok": True, "session_id": sid, "compare": snapshot}
     except Exception as exc:
         raise to_http_error(exc, action="Compare start") from exc
 
@@ -262,14 +348,6 @@ def add_event(req: EventRequest):
         raise to_http_error(exc, action="Event") from exc
 
 
-@router.get("/sessions")
-def list_sessions():
-    try:
-        return runtime.recording.list_sessions()
-    except Exception as exc:
-        raise to_http_error(exc, action="Sessions list") from exc
-
-
 @router.get("/models")
 def get_models():
     from backend.app.config import MODELS_DIR
@@ -283,9 +361,14 @@ def get_models():
 
 
 @router.post("/models/train")
-def train_models():
+def train_models(req: TrainRequest | None = None):
     try:
-        result = train_and_select()
+        body = req or TrainRequest()
+        result = train_and_select(
+            session_ids=body.session_ids or None,
+            session_labels=body.labels or None,
+            allow_synthetic=body.allow_synthetic,
+        )
         runtime.inference._load_model()
         return result
     except Exception as exc:

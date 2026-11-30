@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SectionKey, DashboardPrefs } from "../hooks/useDashboardPrefs";
+import { downloadSessionToDevice } from "../lib/sessions";
 import { apiPost } from "../hooks/useLiveStream";
 import { ConnectionBar } from "./ConnectionBar";
 import type { SystemStatus } from "../types";
@@ -54,6 +55,31 @@ export function DashboardSidebar({
 
   const setLabel = (label: string) =>
     safeAction(`Label: ${label || "cleared"}`, "/recording/label", { label });
+
+  async function stopRecording() {
+    if (backendOnline === false) {
+      onMessage("Backend offline — run npm start in neuro-project folder", "err");
+      return;
+    }
+    try {
+      const meta = (await apiPost("/recording/stop")) as {
+        session_id?: string;
+        participant_alias?: string;
+        sample_count?: number;
+      };
+      const sid = meta?.session_id;
+      if (sid && (meta.sample_count ?? 0) > 0) {
+        await downloadSessionToDevice(sid, meta.participant_alias);
+        onMessage(`Saved ${meta.sample_count} samples — CSV & JSON downloaded`, "ok");
+      } else if (sid) {
+        onMessage(`Recording stopped (${sid}) — file empty, nothing to download`, "info");
+      } else {
+        onMessage("Recording stopped", "ok");
+      }
+    } catch (e) {
+      onMessage(e instanceof Error ? e.message : "Stop failed", "err");
+    }
+  }
 
   return (
     <aside className={`dash-sidebar ${prefs.sidebarOpen ? "open" : "closed"}`}>
@@ -162,8 +188,8 @@ export function DashboardSidebar({
           >
             Start recording
           </button>
-          <button className="btn ghost" disabled={actionsDisabled} onClick={() => safeAction("Recording stopped", "/recording/stop")}>
-            Stop recording
+          <button className="btn ghost" disabled={actionsDisabled} onClick={() => stopRecording()}>
+            Stop &amp; save to device
           </button>
           <button
             className="btn secondary"

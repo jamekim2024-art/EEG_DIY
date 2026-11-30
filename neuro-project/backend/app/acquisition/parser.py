@@ -12,6 +12,10 @@ CSV_RE = re.compile(
 PLOTTER_RE = re.compile(
     r"^voltage:(?P<voltage>-?\d+\.?\d*),raw:(?P<raw>-?\d+),lead_off:(?P<lead>[01])$"
 )
+STATUS_RE = re.compile(
+    r"#\s*status\s+ads=(?P<ads>[01])\s+fallback=(?P<fb>[01])\s+lead=(?P<lead>[01])",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -33,6 +37,15 @@ def parse_firmware_diag(line: str) -> Optional[dict]:
     if not text.startswith("#"):
         return None
     lower = text.lower()
+
+    m = STATUS_RE.search(text)
+    if m:
+        return {
+            "ads_detected": m.group("ads") == "1",
+            "fallback_mode": m.group("fb") == "1",
+            "lead_off": m.group("lead") == "1",
+        }
+
     ads_ok = (
         "mode=ads" in lower
         or "ads1015 detected" in lower

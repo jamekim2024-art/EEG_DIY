@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import type { LivePayload } from "../types";
 import { apiGet, apiPost, useLiveStream } from "../hooks/useLiveStream";
 import { BandCards, BandCompareChart } from "../components/Panels";
 import { LiveBiosignalChart, SpectrumChart } from "../components/Charts";
@@ -12,20 +13,50 @@ type SessionMeta = {
 
 export function ComparePage() {
   const { data, status, hasSignal, backendOnline } = useLiveStream();
-  const saved = data.playback;
+  const [savedSnap, setSavedSnap] = useState<LivePayload | null>(null);
+  const saved = (data.compare ?? savedSnap ?? data.playback) as LivePayload | undefined;
   const enabled = data.enabled_bands ?? status?.enabled_bands ?? ["delta", "theta", "alpha", "beta", "gamma"];
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [pick, setPick] = useState("");
-
+  const [err, setErr] = useState<string | null>(null);
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   useEffect(() => {
     apiGet("/sessions")
       .then((s) => setSessions(s as SessionMeta[]))
       .catch(() => setSessions([]));
   }, []);
 
+  useEffect(() => {
+    const fromState = (location.state as { sessionId?: string } | null)?.sessionId;
+    const fromQuery = searchParams.get("session");
+    const id = fromQuery || fromState || "";
+    if (id) setPick(id);
+  }, [location.state, searchParams]);
+
+  useEffect(() => {
+    if (!pick) return;
+    setErr(null);
+    apiPost("/compare/start", { session_id: pick })
+      .then((res) => {
+        const cmp = (res as { compare?: LivePayload }).compare;
+        if (cmp?.waveform) setSavedSnap(cmp);
+      })
+      .catch((e) => {
+        setErr(e instanceof Error ? e.message : "Compare start failed");
+      });
+  }, [pick]);
+
   const startCompare = async () => {
     if (!pick) return;
-    await apiPost("/compare/start", { session_id: pick });
+    setErr(null);
+    try {
+      const res = await apiPost("/compare/start", { session_id: pick });
+      const cmp = (res as { compare?: LivePayload }).compare;
+      if (cmp?.waveform) setSavedSnap(cmp);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Compare start failed");
+    }
   };
 
   const stopCompare = () => apiPost("/compare/stop");
@@ -64,6 +95,8 @@ export function ComparePage() {
         </div>
       )}
 
+      {err && <div className="banner banner-err">{err}</div>}
+
       <motionControls
         sessions={sessions}
         pick={pick}
@@ -77,7 +110,7 @@ export function ComparePage() {
         <section className="compare-pane saved-pane">
           <h2>Saved subject</h2>
           <p className="pane-meta">
-            {saved?.participant ?? "—"} · session {saved?.session_id ?? "none"}
+            {saved?.participant ?? "—"} · session {(saved?.session_id ?? pick) || "none"}
           </p>
           {saved?.waveform?.filtered?.length ? (
             <>
@@ -86,7 +119,7 @@ export function ComparePage() {
               <SpectrumChart data={savedPayload} height={160} />
             </>
           ) : (
-            <p className="muted">Choose a session and click Start compare playback.</p>
+            <p className="muted">Loading saved session… pick a session if none is playing.</p>
           )}
         </section>
 

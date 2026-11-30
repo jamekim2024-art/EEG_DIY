@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, apiPost } from "../hooks/useLiveStream";
 import type { LivePayload } from "../types";
 
@@ -17,11 +17,11 @@ export function BandCards({
   data: LivePayload;
   showToggles?: boolean;
 }) {
-  const [enabled, setEnabled] = useState<string[]>(
-  data.enabled_bands ?? BANDS.map((b) => b.key)
-  );
+  const [enabled, setEnabled] = useState<string[]>(data.enabled_bands ?? BANDS.map((b) => b.key));
+  const bandTogglePending = useRef(false);
 
   useEffect(() => {
+    if (bandTogglePending.current) return;
     if (data.enabled_bands?.length) {
       setEnabled(data.enabled_bands);
     }
@@ -33,14 +33,19 @@ export function BandCards({
         ? enabled.filter((k) => k !== key)
         : [...enabled, key];
       if (next.length === 0) return;
+      bandTogglePending.current = true;
+      setEnabled(next);
       try {
-        const res = (await apiPost("/bands", { enabled: next })) as { enabled: string[] };
-        setEnabled(res.enabled);
+        await apiPost("/bands", { enabled: next });
       } catch {
-        /* toast handled elsewhere */
+        setEnabled(data.enabled_bands ?? BANDS.map((b) => b.key));
+      } finally {
+        window.setTimeout(() => {
+          bandTogglePending.current = false;
+        }, 400);
       }
     },
-    [enabled]
+    [data.enabled_bands, enabled]
   );
 
   const hasData = Boolean(data.bands && Object.keys(data.bands).length);
@@ -121,19 +126,23 @@ export function StatusPanel({
   const quality = signalQuality ?? 0;
   const qualityLabel = quality >= 70 ? "Good" : quality >= 40 ? "Fair" : "Poor";
 
+  const lead = String(status.lead_status ?? "waiting");
+  const adsChecking = Boolean(status.ads_checking);
   const rows = [
     { label: "ESP32", ok: Boolean(status.esp32_connected), text: status.esp32_connected ? "Connected" : "Not connected" },
     {
       label: "ADS1015",
-      ok: Boolean(status.ads1015_detected) || Boolean(status.fallback_mode),
+      ok: Boolean(status.ads1015_detected) || Boolean(status.fallback_mode) || adsChecking,
       text: status.ads1015_detected
         ? "Detected"
         : status.fallback_mode
           ? "Fallback (test mode)"
-          : "Not detected",
+          : adsChecking
+            ? "Checking…"
+            : "Not detected",
     },
     { label: "Sample rate", ok: true, text: `~${(status.sample_rate_hz as number) ?? 0} Hz` },
-    { label: "Lead", ok: status.lead_status !== "off", text: String(status.lead_status ?? "—") },
+    { label: "Lead", ok: lead === "connected", text: lead },
     { label: "Quality", ok: quality >= 40, text: `${quality} (${qualityLabel})` },
   ];
 
@@ -151,7 +160,11 @@ export function StatusPanel({
           <span className="status-value">{r.text}</span>
         </div>
       ))}
-      {!status.ads1015_detected && Boolean(status.esp32_connected) && !simulation && !status.fallback_mode && (
+      {!status.ads1015_detected &&
+        Boolean(status.esp32_connected) &&
+        !simulation &&
+        !status.fallback_mode &&
+        !adsChecking && (
         <div className="ads-help">
           <strong>ADS1015 not detected</strong> — check:
           <ul>

@@ -38,6 +38,15 @@ class SampleBuffer:
         with self._lock:
             return len(self._samples)
 
+    def clear(self) -> None:
+        with self._lock:
+            self._samples.clear()
+            self._last_host_ts = None
+
+    def has_samples(self) -> bool:
+        with self._lock:
+            return len(self._samples) > 0
+
     def get_recent(self, seconds: float) -> List[Sample]:
         n = int(seconds * config.sampling_rate)
         with self._lock:
@@ -59,7 +68,7 @@ class SampleBuffer:
     def last_lead_off(self) -> bool:
         with self._lock:
             if not self._samples:
-                return True
+                return False
             return self._samples[-1].lead_off
 
     def effective_rate_hz(self, window_seconds: float = 5.0) -> float:

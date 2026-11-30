@@ -54,22 +54,36 @@ def load_session_windows(
 
 def build_recorded_dataset(
     min_windows_per_class: int = 3,
+    session_ids: Optional[List[str]] = None,
+    session_labels: Optional[Dict[str, str]] = None,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], str]:
     """Load labeled windows from data/raw CSVs. Returns None triple if insufficient data."""
+    session_labels = session_labels or {}
     rows: List[Dict] = []
-    for meta_path in sorted(RAW_DIR.glob("*.json")):
-        session_id = meta_path.stem
+    if session_ids:
+        targets = [sid for sid in session_ids if (RAW_DIR / f"{sid}.csv").exists()]
+    else:
+        targets = [p.stem for p in sorted(RAW_DIR.glob("*.json")) if (RAW_DIR / f"{p.stem}.csv").exists()]
+    for session_id in targets:
         csv_path = RAW_DIR / f"{session_id}.csv"
-        if not csv_path.exists():
-            continue
+        fallback_label = session_labels.get(session_id)
         try:
-            part = load_session_windows(
-                csv_path,
-                label=None,
-                session_id=session_id,
-                trial_id=session_id,
-                label_from_column=True,
-            )
+            if fallback_label and fallback_label in CLASS_LABELS:
+                part = load_session_windows(
+                    csv_path,
+                    label=fallback_label,
+                    session_id=session_id,
+                    trial_id=session_id,
+                    label_from_column=False,
+                )
+            else:
+                part = load_session_windows(
+                    csv_path,
+                    label=None,
+                    session_id=session_id,
+                    trial_id=session_id,
+                    label_from_column=True,
+                )
         except (OSError, csv.Error, ValueError, KeyError):
             continue
         rows.extend(part)

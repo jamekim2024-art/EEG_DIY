@@ -153,9 +153,12 @@ export function ConnectionBar({
           {simulation && <span className="pill pill-sim">Simulation</span>}
           {hardware && <span className="pill pill-ok">ESP32</span>}
           {status?.recording && <span className="pill pill-rec">Recording</span>}
-          {status?.lead_status !== "connected" && status?.lead_status && (
-          <span className="pill pill-warn">Lead off</span>
-        )}
+          {status?.lead_status === "disconnected" && (
+            <span className="pill pill-warn">Lead off</span>
+          )}
+          {status?.lead_status === "waiting" && Boolean(status?.esp32_connected) && (
+            <span className="pill pill-warn">Lead…</span>
+          )}
         {status?.buzzer_active && <span className="pill pill-buzzer">Buzzer ON</span>}
         </div>
 

@@ -37,6 +37,10 @@ static bool acquisitionEnabled = false;
 static bool adsFallbackMode = false;
 static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
+static bool leadOffLatched = false;
+static uint32_t leadHighSinceMs = 0;
+static const uint32_t LEAD_DEBOUNCE_MS = 150;
+static bool lastEmittedLeadOff = false;
 
 static void diag(const char *msg) {
   Serial.print(F("# "));
@@ -193,6 +197,33 @@ static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool le
 #endif
 }
 
+static bool readLeadOffDebounced() {
+  const bool rawHigh =
+      (digitalRead(PIN_LO_PLUS) == HIGH) || (digitalRead(PIN_LO_MINUS) == HIGH);
+  const uint32_t nowMs = millis();
+  if (rawHigh) {
+    if (leadHighSinceMs == 0) {
+      leadHighSinceMs = nowMs;
+    }
+    if ((nowMs - leadHighSinceMs) >= LEAD_DEBOUNCE_MS) {
+      leadOffLatched = true;
+    }
+  } else {
+    leadHighSinceMs = 0;
+    leadOffLatched = false;
+  }
+  return leadOffLatched;
+}
+
+static void emitStatusHeartbeat() {
+  Serial.print(F("# status ads="));
+  Serial.print(adsFallbackMode ? 0 : 1);
+  Serial.print(F(" fallback="));
+  Serial.print(adsFallbackMode ? 1 : 0);
+  Serial.print(F(" lead="));
+  Serial.println(lastEmittedLeadOff ? 1 : 0);
+}
+
 static void updateLeadFeedback(bool leadOff) {
   if (leadOff) {
     setStatusLED(false);
@@ -216,8 +247,8 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
 
-  pinMode(PIN_LO_PLUS, INPUT);
-  pinMode(PIN_LO_MINUS, INPUT);
+  pinMode(PIN_LO_PLUS, INPUT_PULLDOWN);
+  pinMode(PIN_LO_MINUS, INPUT_PULLDOWN);
   pinMode(PIN_AD8232_SDN, OUTPUT);
   digitalWrite(PIN_AD8232_SDN, HIGH);
   pinMode(PIN_LED, OUTPUT);
@@ -252,9 +283,8 @@ void loop() {
 
   const uint32_t nowUs = micros();
   if ((int32_t)(nowUs - nextSampleUs) >= 0) {
-    const bool leadOff =
-        (digitalRead(PIN_LO_PLUS) == HIGH) ||
-        (digitalRead(PIN_LO_MINUS) == HIGH);
+    const bool leadOff = readLeadOffDebounced();
+    lastEmittedLeadOff = leadOff;
 
     int16_t raw;
     float voltage;
@@ -282,6 +312,7 @@ void loop() {
     Serial.print(sampleCount);
     if (adsFallbackMode) {
       Serial.println(F(" mode=fallback"));
+      emitStatusHeartbeat();
       if (initAds1015()) {
         adsFallbackMode = false;
         diag("ADS1015 recovered — switching to real ADC");
@@ -294,5 +325,6 @@ void loop() {
       printHexAddr(adsI2cAddr);
       Serial.println();
     }
+    emitStatusHeartbeat();
   }
 }

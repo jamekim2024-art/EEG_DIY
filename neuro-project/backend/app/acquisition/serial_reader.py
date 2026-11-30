@@ -26,6 +26,8 @@ class SerialStats:
     fallback_mode: bool = False
     effective_hz: float = 0.0
     dropped_estimate: int = 0
+    lead_off_reported: Optional[bool] = None
+    status_seen: bool = False
 
 
 class SerialADS1015Source(BaseSignalSource):
@@ -122,8 +124,11 @@ class SerialADS1015Source(BaseSignalSource):
                 if line.startswith("#"):
                     diag = parse_firmware_diag(line)
                     if diag:
+                        self.stats.status_seen = True
                         self.stats.ads_detected = bool(diag["ads_detected"])
                         self.stats.fallback_mode = bool(diag["fallback_mode"])
+                        if "lead_off" in diag:
+                            self.stats.lead_off_reported = bool(diag["lead_off"])
                     continue
                 sample = parse_line(line)
                 if sample is None:

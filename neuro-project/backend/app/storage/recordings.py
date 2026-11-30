@@ -123,7 +123,46 @@ class RecordingStore:
 
     def list_sessions(self) -> list[dict]:
         ensure_data_dirs()
-        out = []
+        out: list[dict] = []
+        seen: set[str] = set()
         for p in sorted(RAW_DIR.glob("*.json")):
-            out.append(json.loads(p.read_text(encoding="utf-8")))
+            try:
+                raw = p.read_text(encoding="utf-8").strip()
+                if not raw:
+                    continue
+                meta = json.loads(raw)
+            except (OSError, json.JSONDecodeError, ValueError):
+                continue
+            sid = meta.get("session_id") or p.stem
+            seen.add(sid)
+            out.append(meta)
+        for csv_path in sorted(RAW_DIR.glob("*.csv")):
+            sid = csv_path.stem
+            if sid in seen:
+                continue
+            sample_count = max(0, sum(1 for _ in open(csv_path, encoding="utf-8")) - 1)
+            out.append(
+                {
+                    "session_id": sid,
+                    "participant_alias": "anonymous",
+                    "sample_count": sample_count,
+                    "experiment_protocol": "manual",
+                    "notes": "csv only (no metadata json)",
+                }
+            )
         return out
+
+    def delete_session(self, session_id: str) -> bool:
+        ensure_data_dirs()
+        csv_path = RAW_DIR / f"{session_id}.csv"
+        meta_path = RAW_DIR / f"{session_id}.json"
+        removed = False
+        if csv_path.exists():
+            csv_path.unlink()
+            removed = True
+        if meta_path.exists():
+            meta_path.unlink()
+            removed = True
+        if not removed:
+            raise FileNotFoundError(f"Session not found: {session_id}")
+        return True

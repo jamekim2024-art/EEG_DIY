@@ -631,6 +631,39 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 
 /* Model page */
 .model-page { max-width: 1200px; }
+.model-library-card { margin-bottom: 1rem; }
+.session-pick-list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.session-pick-btn {
+  width: 100%;
+  text-align: left;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.session-pick-btn:hover { border-color: #64748b; }
+.session-pick-btn.active { border-color: #3b82f6; background: rgba(59, 130, 246, 0.08); }
+.session-pick-title { font-weight: 600; }
+.session-pick-meta { font-size: 0.85rem; color: var(--text-muted); }
+.session-pick-id { font-size: 0.75rem; opacity: 0.85; }
+.model-detail-card { margin-bottom: 1.25rem; }
+.session-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(7rem, 10rem) 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0 0 1rem;
+}
+.session-detail-grid dt { color: var(--text-muted); font-size: 0.85rem; }
+.session-detail-grid dd { margin: 0; }
+.model-detail-actions { flex-wrap: wrap; margin-top: 0.75rem; }
+.btn.danger { color: #fca5a5; border-color: #7f1d1d; }
+.btn.danger:hover { background: rgba(127, 29, 29, 0.35); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 .page-header {
   display: flex;
   flex-wrap: wrap;
@@ -769,6 +802,20 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 .session-table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
 .session-table th, .session-table td { padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; }
 .session-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.dataset-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; align-items: center; }
+.playback-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  background: #1e3a5f66;
+  border: 1px solid #334155;
+  border-radius: 10px;
+}
+.playback-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-left: auto; }
+.banner-err { background: #450a0a; border: 1px solid #7f1d1d; padding: 0.65rem 1rem; border-radius: 8px; margin-bottom: 0.75rem; }
 
 @media (max-width: 900px) {
   .compare-panes { grid-template-columns: 1fr; }

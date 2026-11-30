@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
@@ -52,15 +52,31 @@ def _build_models() -> Dict[str, Pipeline]:
     }
 
 
-def train_and_select() -> Dict:
+def train_and_select(
+    session_ids: Optional[List[str]] = None,
+    session_labels: Optional[Dict[str, str]] = None,
+    allow_synthetic: bool = False,
+) -> Dict:
     ensure_data_dirs()
-    data_source = "synthetic"
-    X, y, groups, rec_note = build_recorded_dataset()
+    data_source = "recordings"
+    user_selected = bool(session_ids)
+    min_windows = 1 if user_selected else 3
+    X, y, groups, rec_note = build_recorded_dataset(
+        session_ids=session_ids,
+        session_labels=session_labels,
+        min_windows_per_class=min_windows,
+    )
     if X is not None and y is not None and groups is not None:
-        data_source = rec_note if rec_note == "recordings" else "recordings"
-    else:
+        data_source = "recordings"
+    elif allow_synthetic and not user_selected:
         X, y, groups = build_synthetic_dataset()
         data_source = "synthetic"
+    else:
+        raise ValueError(
+            "No usable recorded sessions for training. Record on the Dashboard "
+            "(Start recording + label chips: BLINK, EYES_OPEN, EYES_CLOSED, REST), "
+            "or pick sessions on Dataset / Model and set a fallback label for unlabeled files."
+        )
     if len(np.unique(groups)) < 2:
         raise ValueError("Not enough groups for GroupKFold")
 
@@ -114,6 +130,7 @@ def train_and_select() -> Dict:
         "model_type": best_name,
         "training_date": datetime.now(timezone.utc).isoformat(),
         "data_source": data_source,
+        "session_ids": session_ids or sorted({str(g) for g in groups.tolist()}),
         "feature_schema_version": FEATURE_SCHEMA_VERSION,
         "feature_list": FEATURE_COLUMNS,
         "classes": list(sorted(set(y.tolist()))),

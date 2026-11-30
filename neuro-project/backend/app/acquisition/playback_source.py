@@ -50,7 +50,11 @@ class FilePlaybackSource(BaseSignalSource):
         with open(csv_path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
+                if "voltage" not in row:
+                    raise ValueError(f"CSV missing voltage column: {csv_path}")
                 self._voltages.append(float(row["voltage"]))
+        if not self._voltages:
+            raise ValueError(f"Session {self.session_id} CSV has no data rows")
         if meta_path.exists():
             import json
 
@@ -86,8 +90,44 @@ class FilePlaybackSource(BaseSignalSource):
     def seek_start(self) -> None:
         self._index = 0
 
+    def read_sample(self) -> Optional[Sample]:
+        recent = self.buffer.get_recent(0.01)
+        return recent[-1] if recent else None
+
     def participant_alias(self) -> str:
         return self._participant
+
+    @staticmethod
+    def seed_buffer(
+        buffer: SampleBuffer,
+        voltages: List[float],
+        rate: float,
+        session_id: str,
+        seconds: float = 8.0,
+    ) -> int:
+        """Pre-fill buffer so the UI has an immediate trace after load."""
+        if not voltages:
+            return 0
+        n = min(len(voltages), int(seconds * rate))
+        tail = voltages[-n:]
+        samples: List[Sample] = []
+        t0 = time.time() - len(tail) / rate
+        for i, v in enumerate(tail):
+            host_t = t0 + i / rate
+            raw = int((v / 4.096) * 2048)
+            samples.append(
+                Sample(
+                    timestamp_device_us=int(i * 1_000_000 / rate),
+                    raw_adc=raw,
+                    voltage=v,
+                    lead_off=False,
+                    timestamp_host=host_t,
+                    session_id=session_id,
+                )
+            )
+        buffer.clear()
+        buffer.extend(samples)
+        return len(samples)
 
     def _run(self) -> None:
         interval = 1.0 / self._rate

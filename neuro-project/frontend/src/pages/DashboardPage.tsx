@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import type { LivePayload } from "../types";
 import { apiPost, useLiveStream } from "../hooks/useLiveStream";
+import { PlaybackBanner } from "../components/PlaybackBanner";
 import { useDashboardPrefs } from "../hooks/useDashboardPrefs";
 import { CollapsibleSection } from "../components/CollapsibleSection";
 import { TestingGuide } from "../components/TestingGuide";
@@ -15,7 +18,18 @@ export function DashboardPage() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [autoStarted, setAutoStarted] = useState(false);
   const toastId = useRef(0);
-  const simulation = Boolean(status?.simulation_mode);
+  const simulation = Boolean(status?.simulation_mode && !status?.playback_mode);
+  const [searchParams] = useSearchParams();
+  const playbackQuery = searchParams.get("playback");
+  const playbackBoot = useRef(false);
+  const [playbackSnap, setPlaybackSnap] = useState<LivePayload | null>(null);
+  const viewData: LivePayload =
+    data.waveform?.filtered?.length || data.waveform?.raw?.length
+      ? data
+      : playbackSnap
+        ? { ...data, ...playbackSnap, waveform: playbackSnap.waveform ?? data.waveform }
+        : data;
+  const hasTrace = hasSignal || Boolean(playbackSnap?.waveform?.filtered?.length || playbackSnap?.waveform?.raw?.length);
 
   const pushToast = useCallback((text: string, type: ToastItem["type"] = "info") => {
     const id = ++toastId.current;
@@ -24,6 +38,7 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (playbackQuery || status?.playback_mode) return;
     if (!prefs.autoConnect || autoStarted) return;
     setAutoStarted(true);
     if (!prefs.hardwareMode) return;
@@ -35,7 +50,27 @@ export function DashboardPage() {
           "err"
         )
       );
-  }, [prefs.autoConnect, prefs.hardwareMode, prefs.serialPort, autoStarted, pushToast]);
+  }, [playbackQuery, status?.playback_mode, prefs.autoConnect, prefs.hardwareMode, prefs.serialPort, autoStarted, pushToast]);
+
+  useEffect(() => {
+    if (!playbackQuery || playbackBoot.current) return;
+    const skipLoad = status?.playback_mode && status.playback_session === playbackQuery;
+    if (skipLoad) {
+      playbackBoot.current = true;
+      return;
+    }
+    playbackBoot.current = true;
+    apiPost("/playback/load", { session_id: playbackQuery })
+      .then((res) => {
+        const snap = res as LivePayload;
+        if (snap.waveform) setPlaybackSnap(snap);
+        pushToast(`Playing session ${playbackQuery}`, "ok");
+      })
+      .catch((e) => {
+        playbackBoot.current = false;
+        pushToast(e instanceof Error ? e.message : "Playback failed", "err");
+      });
+  }, [playbackQuery, status?.playback_mode, status?.playback_session, pushToast]);
 
   return (
     <div className="dashboard">
@@ -58,7 +93,9 @@ export function DashboardPage() {
         </div>
       </header>
 
-      {!hasSignal && (
+      <PlaybackBanner status={status} onMessage={pushToast} />
+
+      {!hasTrace && !status?.playback_mode && !playbackQuery && (
         <div className="welcome-banner">
           <strong>Live subject mode.</strong> Stick electrodes on the subject, pick <strong>COM5</strong>, click{" "}
           <strong>Connect hardware</strong>. No simulation unless you choose demo below.
@@ -96,7 +133,7 @@ export function DashboardPage() {
           {prefs.sections.status && (
             <CollapsibleSection title="System status" subtitle="Hardware, sampling, and signal quality" defaultOpen>
               <BuzzerPanel status={status} simulation={simulation} />
-              <StatusPanel status={status as Record<string, unknown>} simulation={simulation} signalQuality={data.signalQuality} />
+              <StatusPanel status={status as Record<string, unknown>} simulation={simulation} signalQuality={viewData.signalQuality} />
             </CollapsibleSection>
           )}
 
@@ -106,37 +143,37 @@ export function DashboardPage() {
               subtitle={`${prefs.waveMode} signal · ~8 s rolling window`}
               defaultOpen
             >
-              <LiveBiosignalChart data={data} mode={prefs.waveMode} height={prefs.chartHeight} onTryDemo={() => apiPost("/connect/demo", { mode: prefs.demoMode }).then(() => pushToast("Demo mode on", "ok"))} />
+              <LiveBiosignalChart data={viewData} mode={prefs.waveMode} height={prefs.chartHeight} onTryDemo={() => apiPost("/connect/demo", { mode: prefs.demoMode }).then(() => pushToast("Demo mode on", "ok"))} />
             </CollapsibleSection>
           )}
 
           {prefs.sections.plotter && (
             <CollapsibleSection title="Serial plotter view" subtitle="Same style as Arduino IDE plotter" defaultOpen={false}>
-              <SerialPlotterPanel data={data} height={Math.max(160, prefs.chartHeight - 80)} />
+              <SerialPlotterPanel data={viewData} height={Math.max(160, prefs.chartHeight - 80)} />
             </CollapsibleSection>
           )}
 
           {prefs.sections.bands && (
             <CollapsibleSection title="Frequency bands" subtitle="Delta, theta, alpha, beta, gamma — toggle which bands to measure">
-              <BandCards data={data} />
+              <BandCards data={viewData} />
             </CollapsibleSection>
           )}
 
           {prefs.sections.spectrum && (
             <CollapsibleSection title="Power spectrum" subtitle="Welch PSD 1–45 Hz" defaultOpen={false}>
-              <SpectrumChart data={data} height={Math.max(180, prefs.chartHeight - 60)} />
+              <SpectrumChart data={viewData} height={Math.max(180, prefs.chartHeight - 60)} />
             </CollapsibleSection>
           )}
 
           {prefs.sections.ai && (
             <CollapsibleSection title="AI classifier" subtitle="Experimental state guess" defaultOpen={false}>
-              <AiPanel data={data} />
+              <AiPanel data={viewData} />
             </CollapsibleSection>
           )}
 
           {prefs.sections.artifacts && (
             <CollapsibleSection title="Artifacts" subtitle="Lead-off, blinks, clipping" defaultOpen={false}>
-              <ArtifactPanel data={data} />
+              <ArtifactPanel data={viewData} />
             </CollapsibleSection>
           )}
 
