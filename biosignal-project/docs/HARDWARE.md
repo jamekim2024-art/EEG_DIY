@@ -14,8 +14,9 @@ See **[WIRING.md](WIRING.md)** for full one-to-one connections.
 | AD8232 LO- | GPIO34 (input-only) |
 | Status LED | GPIO2 |
 | Buzzer (NPN) | GPIO4 |
+| ADS1015 VDD | GPIO19 (or ESP32 3.3V) |
 | LM358 V+ | ESP32 **5V** (USB) |
-| ADS1015 / AD8232 VDD | ESP32 **3.3V** |
+| AD8232 VDD | ESP32 **3.3V** |
 
 ## Notes
 

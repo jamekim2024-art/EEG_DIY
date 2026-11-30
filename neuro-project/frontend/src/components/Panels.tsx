@@ -93,15 +93,15 @@ export function StatusPanel({
       ))}
       {!status.ads1015_detected && Boolean(status.esp32_connected) && !simulation && !status.fallback_mode && (
         <div className="ads-help">
-          <strong>ADS1015 not detected</strong> — check wiring:
+          <strong>ADS1015 not detected</strong> — the module LED is often dim or missing; that does not mean it is dead. Check:
           <ul>
-            <li>VDD → ESP32 <strong>3.3V</strong> (not 5V)</li>
+            <li>VDD → ESP32 <strong>GPIO19</strong> (firmware 3.3V) or ESP32 <strong>3.3V</strong> pin — never 5V</li>
             <li>GND → ESP32 GND (common with AD8232 + LM358)</li>
-            <li>SDA → GPIO<strong>21</strong>, SCL → GPIO<strong>22</strong></li>
+            <li>SDA → GPIO<strong>21</strong>, SCL → GPIO<strong>22</strong> (firmware also retries swapped)</li>
             <li>ADDR → <strong>GND</strong> (address 0x48)</li>
-            <li>A0 → LM358 pin 1</li>
+            <li>Use <strong>Connect hardware</strong> on the ESP32 COM port — Demo mode does not talk to the chip</li>
           </ul>
-          <p className="hint">See neuro-project/docs/ADS1015_WIRING.md — then re-upload firmware.</p>
+          <p className="hint">Re-upload firmware after wiring, then reset the ESP32. See neuro-project/docs/ADS1015_WIRING.md</p>
         </div>
       )}
       <p className="safety">Educational research prototype. Not a medical device.</p>

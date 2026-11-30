@@ -37,6 +37,7 @@ static const int PIN_LO_MINUS = 34;  // AD8232 LO- (input-only GPIO)
 
 static const int PIN_LED = 2;        // status LED (via resistor)
 static const int PIN_BUZZER = 4;     // active buzzer via NPN
+static const int PIN_ADS_VDD = 19;   // 3.3V to ADS1015 VDD
 
 // ------------------------------------------------------------
 // Sampling: 250 Hz => 4000 us
@@ -46,7 +47,13 @@ static const uint32_t SAMPLE_RATE_HZ = 250;
 static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
 static const uint32_t HEARTBEAT_INTERVAL_MS = 5000;
 
+static const uint8_t ADS_ADDRS[] = {0x48, 0x49, 0x4A, 0x4B};
+static const uint32_t I2C_HZ = 50000UL;
+
 Adafruit_ADS1015 ads;
+static uint8_t adsI2cAddr = 0x48;
+static int pinSda = PIN_SDA;
+static int pinScl = PIN_SCL;
 
 static uint32_t nextSampleUs = 0;
 static uint32_t lastHeartbeatMs = 0;
@@ -66,10 +73,117 @@ static void setBuzzer(bool on) {
   digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
 }
 
+static void powerAds1015() {
+  pinMode(PIN_ADS_VDD, OUTPUT);
+  digitalWrite(PIN_ADS_VDD, HIGH);
+  diag("ADS1015 power ON (GPIO19 = 3.3V). Also OK to use ESP32 3.3V pin for VDD.");
+}
+
+static void printHexAddr(uint8_t addr) {
+  if (addr < 16) Serial.print('0');
+  Serial.print(addr, HEX);
+}
+
+static void i2cBusRecover(int sda, int scl) {
+  Wire.end();
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, OUTPUT);
+  for (int i = 0; i < 9; i++) {
+    digitalWrite(scl, HIGH);
+    delayMicroseconds(5);
+    if (digitalRead(sda) == HIGH) {
+      break;
+    }
+    digitalWrite(scl, LOW);
+    delayMicroseconds(5);
+  }
+  pinMode(sda, OUTPUT);
+  digitalWrite(sda, LOW);
+  delayMicroseconds(5);
+  digitalWrite(scl, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(sda, HIGH);
+  delayMicroseconds(5);
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, INPUT_PULLUP);
+}
+
+static void startI2C(int sda, int scl) {
+  pinSda = sda;
+  pinScl = scl;
+  i2cBusRecover(sda, scl);
+  delay(10);
+  Wire.begin(sda, scl, I2C_HZ);
+  Wire.setTimeOut(100);
+  delay(80);
+}
+
+static void scanI2C() {
+  Serial.print(F("# I2C scan begin SDA=GPIO"));
+  Serial.print(pinSda);
+  Serial.print(F(" SCL=GPIO"));
+  Serial.println(pinScl);
+  uint8_t found = 0;
+
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.print(F("# I2C device at 0x"));
+      printHexAddr(addr);
+      Serial.println();
+      found++;
+    }
+  }
+
+  if (found == 0) {
+    diag("I2C scan: no devices found");
+    diag("ADS1015 LED is often dim or missing; measure 3.3V on VDD");
+  } else {
+    Serial.print(F("# I2C scan: "));
+    Serial.print(found);
+    Serial.println(F(" device(s) found"));
+  }
+}
+
+static bool tryBeginAds(uint8_t addr) {
+  for (uint8_t attempt = 0; attempt < 3; attempt++) {
+    if (ads.begin(addr, &Wire)) {
+      adsI2cAddr = addr;
+      ads.setGain(GAIN_ONE);
+      return true;
+    }
+    delay(40);
+  }
+  return false;
+}
+
+static bool initAds1015() {
+  const int maps[][2] = {{PIN_SDA, PIN_SCL}, {PIN_SCL, PIN_SDA}};
+  for (uint8_t m = 0; m < 2; m++) {
+    startI2C(maps[m][0], maps[m][1]);
+    scanI2C();
+    for (uint8_t i = 0; i < sizeof(ADS_ADDRS); i++) {
+      if (tryBeginAds(ADS_ADDRS[i])) {
+        Serial.print(F("# ADS1015 detected at 0x"));
+        printHexAddr(adsI2cAddr);
+        Serial.print(F(" SDA=GPIO"));
+        Serial.print(pinSda);
+        Serial.print(F(" SCL=GPIO"));
+        Serial.println(pinScl);
+        return true;
+      }
+    }
+    if (m == 0) {
+      diag("No ADS1015 on GPIO21/22 — retrying swapped SDA/SCL");
+    }
+  }
+  return false;
+}
+
 static void haltAdsMissing() {
   diag("ERROR: ADS1015 not found on I2C");
-  diag("Check: SDA=GPIO21, SCL=GPIO22, VDD=3.3V, ADDR=GND, common GND");
-  diag("Expected I2C address: 0x48");
+  diag("Check: VDD=ESP32 3.3V (not 5V), GND, SDA, SCL, ADDR=GND");
+  diag("Tried GPIO21/22 and swapped 22/21, addresses 0x48-0x4B");
   diag("Acquisition stopped. Reset after fixing wiring.");
   acquisitionEnabled = false;
 
@@ -79,29 +193,6 @@ static void haltAdsMissing() {
     setStatusLED(false);
     delay(200);
     diag("waiting — ADS1015 still missing");
-  }
-}
-
-static void scanI2C() {
-  diag("I2C scan begin");
-  uint8_t found = 0;
-
-  for (uint8_t addr = 1; addr < 127; addr++) {
-    Wire.beginTransmission(addr);
-    if (Wire.endTransmission() == 0) {
-      Serial.print(F("# I2C device at 0x"));
-      if (addr < 16) Serial.print('0');
-      Serial.println(addr, HEX);
-      found++;
-    }
-  }
-
-  if (found == 0) {
-    diag("I2C scan: no devices found");
-  } else {
-    Serial.print(F("# I2C scan: "));
-    Serial.print(found);
-    Serial.println(F(" device(s) found"));
   }
 }
 
@@ -120,16 +211,14 @@ void setup() {
   diag("No Mega / no LCD in this build");
   diag("Educational prototype — NOT a medical device");
 
-  Wire.begin(PIN_SDA, PIN_SCL);
-  scanI2C();
+  powerAds1015();
+  delay(150);
 
-  if (!ads.begin(0x48)) {
+  if (!initAds1015()) {
     haltAdsMissing();
   }
 
-  ads.setGain(GAIN_ONE);
-
-  diag("ADS1015 detected at 0x48, gain=GAIN_ONE");
+  diag("ADS1015 ready, gain=GAIN_ONE");
   diag("Sample rate target: 250 Hz");
   Serial.println(F("# timestamp_us,raw,voltage,lead_off"));
 

@@ -27,6 +27,34 @@ class Sample:
     stimulus_label: Optional[str] = None
 
 
+def parse_firmware_diag(line: str) -> Optional[dict]:
+    """Interpret ESP32 '#' lines for ADS1015 presence. Returns None if unrelated."""
+    text = line.strip()
+    if not text.startswith("#"):
+        return None
+    lower = text.lower()
+    ads_ok = (
+        "mode=ads" in lower
+        or "ads1015 detected" in lower
+        or "switching to real adc" in lower
+        or "ads1015 recovered" in lower
+        or "ads1015 ready" in lower
+    )
+    if ads_ok:
+        return {"ads_detected": True, "fallback_mode": False}
+    ads_missing = (
+        "mode=fallback" in lower
+        or "fallback_no_ads" in lower
+        or "fallback:" in lower
+        or "fallback=1" in lower
+        or "ads1015 not found" in lower
+        or "ads1015 still missing" in lower
+    )
+    if ads_missing:
+        return {"ads_detected": False, "fallback_mode": True}
+    return None
+
+
 def parse_line(line: str) -> Optional[Sample]:
     """Parse one serial line. Returns None for diagnostics or malformed data."""
     line = line.strip()

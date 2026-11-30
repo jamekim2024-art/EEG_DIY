@@ -10,7 +10,7 @@ from typing import Callable, Optional
 import serial
 
 from backend.app.acquisition.base_source import BaseSignalSource
-from backend.app.acquisition.parser import Sample, parse_line
+from backend.app.acquisition.parser import Sample, parse_firmware_diag, parse_line
 from backend.app.acquisition.sample_buffer import SampleBuffer
 from backend.app.config import config
 
@@ -58,8 +58,19 @@ class SerialADS1015Source(BaseSignalSource):
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self.stats.ads_detected = False
+        self.stats.fallback_mode = False
         try:
-            self._ser = serial.Serial(self.port, self.baud, timeout=0.1)
+            # dsrdtr=False so CP210x does not hold ESP32 EN in reset (blank serial / ADS "off")
+            self._ser = serial.Serial(
+                self.port,
+                self.baud,
+                timeout=0.15,
+                dsrdtr=False,
+                rtscts=False,
+            )
+            self._ser.dtr = False
+            self._ser.rts = False
         except (serial.SerialException, OSError, PermissionError) as exc:
             self.stats.connected = False
             self._ser = None
@@ -109,14 +120,10 @@ class SerialADS1015Source(BaseSignalSource):
                     continue
                 line = raw.decode("utf-8", errors="replace").strip()
                 if line.startswith("#"):
-                    if "ADS1015 detected" in line or "switching to real ADC" in line:
-                        self.stats.ads_detected = True
-                        self.stats.fallback_mode = False
-                    if "mode=fallback_no_ads" in line or "FALLBACK:" in line:
-                        self.stats.fallback_mode = True
-                        self.stats.ads_detected = False
-                    if "fallback=1" in line:
-                        self.stats.fallback_mode = True
+                    diag = parse_firmware_diag(line)
+                    if diag:
+                        self.stats.ads_detected = bool(diag["ads_detected"])
+                        self.stats.fallback_mode = bool(diag["fallback_mode"])
                     continue
                 sample = parse_line(line)
                 if sample is None:

@@ -7,7 +7,7 @@
 
 | ADS1015 | ESP32 |
 |---------|-------|
-| VDD | **3.3V** |
+| VDD | **GPIO19** (firmware 3.3V) or **3.3V** pin |
 | GND | **GND** |
 | SDA | **GPIO21** |
 | SCL | **GPIO22** |
@@ -19,8 +19,8 @@ All grounds must be tied together (ESP32, ADS1015, AD8232, LM358).
 ## Other pins
 
 - GPIO32 LO+, GPIO34 LO− (AD8232)
-- GPIO2 LED, GPIO4 buzzer
+- GPIO2 LED, GPIO4 buzzer, GPIO19 ADS1015 VDD
 - ESP32 5V → LM358 V+
-- ESP32 3.3V → AD8232 + ADS1015
+- ESP32 3.3V → AD8232 (and ADS1015 if not using GPIO19)
 
 Serial **115200** — expect `# ADS1015 detected at 0x48`.

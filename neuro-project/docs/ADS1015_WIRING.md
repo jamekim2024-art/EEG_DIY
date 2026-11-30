@@ -10,7 +10,7 @@ Educational prototype only — not a medical device.
 
 | ADS1015 pin | Connect to | Notes |
 |-------------|------------|--------|
-| **VDD** | ESP32 **3.3V** | Never 5 V on the ADS1015 |
+| **VDD** | ESP32 **GPIO19** (firmware 3.3V) or **3.3V** pin | Never 5 V on the ADS1015 |
 | **GND** | ESP32 **GND** | Must share ground with ESP32, AD8232, LM358 |
 | **SDA** | ESP32 **GPIO21** | Do not swap with SCL |
 | **SCL** | ESP32 **GPIO22** | |
@@ -93,7 +93,7 @@ AD8232 GND → ESP32 GND
 ## Pin map (copy-paste)
 
 ```
-ADS1015 VDD  → ESP32 3.3V
+ADS1015 VDD  → ESP32 GPIO19 (firmware 3.3V)  or  ESP32 3.3V
 ADS1015 GND  → ESP32 GND
 ADS1015 SDA  → ESP32 GPIO21
 ADS1015 SCL  → ESP32 GPIO22

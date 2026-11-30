@@ -29,7 +29,7 @@ Do not attach electrodes to a person while USB/mains-powered equipment is connec
 
 | From | To |
 |------|----|
-| ESP32 3.3V | ADS1015 VDD |
+| ESP32 3.3V **or GPIO19** | ADS1015 VDD |
 | ESP32 3.3V | AD8232 3.3V |
 | ADS1015 VDD | 0.47 µF capacitor lead A |
 | ADS1015 GND | 0.47 µF capacitor lead B |
@@ -128,6 +128,7 @@ I2C address with ADDR→GND: **0x48**
 | AD8232 LO- | GPIO34 |
 | Status LED | GPIO2 |
 | Buzzer (NPN base via 1k) | GPIO4 |
+| ADS1015 VDD | GPIO19 (or 3.3V) |
 | ADS1015 analog | A0 ← LM358 pin 1 |
 | LM358 V+ | ESP32 5V |
 
