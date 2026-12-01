@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiGet, apiPost } from "../hooks/useLiveStream";
+import { apiPost } from "../hooks/useLiveStream";
 import type { LivePayload } from "../types";
 
 const BANDS = [
@@ -9,6 +9,16 @@ const BANDS = [
   { key: "beta", label: "Beta", range: "13–30 Hz", color: "#34d399" },
   { key: "gamma", label: "Gamma", range: "30–45 Hz", color: "#fbbf24", warn: true },
 ];
+
+/** Band power arrives in V²; show µV² with a sensible number of digits. */
+function formatPowerUv2(v: number) {
+  const uv2 = v * 1e12;
+  if (!Number.isFinite(uv2)) return "—";
+  if (uv2 >= 1e6) return `${(uv2 / 1e6).toFixed(2)} V²·10⁻⁶`;
+  if (uv2 >= 100) return `${uv2.toFixed(0)} µV²`;
+  if (uv2 >= 1) return `${uv2.toFixed(1)} µV²`;
+  return `${uv2.toFixed(3)} µV²`;
+}
 
 export function BandCards({
   data,
@@ -53,8 +63,38 @@ export function BandCards({
     return <p className="muted center">Waiting for band power data…</p>;
   }
 
+  const status = data.bands_status ?? "live";
+  const dominant = BANDS.filter((b) => enabled.includes(b.key)).reduce<{ key: string; rel: number } | null>(
+    (best, b) => {
+      const rel = data.bands?.[b.key]?.relative ?? 0;
+      return !best || rel > best.rel ? { key: b.key, rel } : best;
+    },
+    null
+  );
+  const dominantMeta = BANDS.find((b) => b.key === dominant?.key);
+
   return (
-    <div className="band-section">
+    <div className={`band-section band-status-${status}`}>
+      {status === "fallback" && (
+        <div className="band-status-banner warn-banner">
+          <strong>ADS1015 not detected</strong> — the ESP32 is streaming its built-in 10 Hz test sine, so these bars
+          read ~100 % alpha. This is <em>not</em> brain data: check the ADS1015 wiring (SDA 21, SCL 22, VDD 3.3 V).
+        </div>
+      )}
+      {status === "held" && (
+        <div className="band-status-banner">
+          Paused — showing the last good values (leads off or not enough clean signal yet).
+        </div>
+      )}
+      {status === "warming_up" && (
+        <div className="band-status-banner">Collecting signal — band powers appear after ~2 s.</div>
+      )}
+      {status !== "fallback" && dominantMeta && dominant && dominant.rel > 0 && (
+        <p className="band-dominant">
+          Dominant: <strong style={{ color: dominantMeta.color }}>{dominantMeta.label}</strong> (
+          {Math.round(dominant.rel * 100)}%)
+        </p>
+      )}
       {showToggles && (
         <p className="hint band-hint">
           Toggle bands to measure and display only the ranges you need. Relative power sums over enabled bands.
@@ -91,7 +131,7 @@ export function BandCards({
                 />
               </div>
               <div className="band-sub">
-                Absolute: {band?.absolute?.toFixed(3) ?? "—"}
+                Power: {band ? formatPowerUv2(band.absolute) : "—"}
                 {change !== undefined && active && (
                   <span className={change >= 0 ? "up" : "down"}>
                     {" "}
@@ -184,7 +224,12 @@ export function StatusPanel({
 export function AiPanel({ data }: { data: LivePayload }) {
   const probs = data.probabilities ?? {};
   const entries = Object.entries(probs);
-  const pred = data.prediction?.replace(/_/g, " ") ?? "—";
+  const PRED_TEXT: Record<string, string> = {
+    NO_MODEL: "No model yet",
+    UNCERTAIN: "Uncertain",
+    RETRAIN_NEEDED: "Retrain needed",
+  };
+  const pred = data.prediction ? PRED_TEXT[data.prediction] ?? data.prediction.replace(/_/g, " ") : "—";
   const conf = Math.round((data.confidence ?? 0) * 100);
 
   return (
@@ -196,7 +241,7 @@ export function AiPanel({ data }: { data: LivePayload }) {
       <p className="conf-label">Confidence: {conf}%</p>
       {entries.length > 0 && (
         <ul className="prob-list">
-          {entries.map(([k, v]) => (
+          {entries.filter(([, v]) => v > 0).map(([k, v]) => (
             <li key={k}>
               <span>{k.replace(/_/g, " ")}</span>
               <span>{Math.round(v * 100)}%</span>
@@ -204,7 +249,15 @@ export function AiPanel({ data }: { data: LivePayload }) {
           ))}
         </ul>
       )}
-      {!entries.length && <p className="muted">Train a model from the sidebar to see predictions.</p>}
+      {data.prediction === "NO_MODEL" && (
+        <p className="muted">Run a guided trial set (sidebar → All states), then Train model.</p>
+      )}
+      {data.prediction === "RETRAIN_NEEDED" && (
+        <p className="muted">The saved model uses an older feature format — click Train model to rebuild it.</p>
+      )}
+      {data.prediction === "UNCERTAIN" && (
+        <p className="muted">Signal is noisy or no state is clearly ahead — hold still and keep good contact.</p>
+      )}
     </div>
   );
 }
@@ -214,7 +267,15 @@ export function ArtifactPanel({ data }: { data: LivePayload }) {
   const items = [
     { label: "Status", value: a?.detected ? `Detected: ${a.type}` : "Clean", warn: Boolean(a?.detected) },
     { label: "Lead off", value: a?.type === "lead_off" ? "Yes" : "No", warn: a?.type === "lead_off" },
-    { label: "Blink", value: a?.type === "blink_candidate" ? "Possible" : "No", warn: a?.type === "blink_candidate" },
+    {
+      label: "Blink",
+      value:
+        a?.type === "blink_candidate"
+          ? `Detected${(a.blink_count ?? 0) > 1 ? ` ×${a.blink_count}` : ""} (last 2 s)`
+          : "No",
+      warn: a?.type === "blink_candidate",
+    },
+    { label: "Movement", value: a?.type === "movement" ? "Yes — hold still" : "No", warn: a?.type === "movement" },
     { label: "Clipping", value: a?.type === "clipping" ? "Yes" : "No", warn: a?.type === "clipping" },
   ];
 
@@ -268,14 +329,4 @@ export function BandCompareChart({
       <p className="hint">Left bar per row = saved · right bar = live</p>
     </div>
   );
-}
-
-export function useSessionList() {
-  const [sessions, setSessions] = useState<
-    { session_id: string; participant_alias?: string; sample_count?: number }[]
-  >([]);
-  useEffect(() => {
-    apiGet("/sessions").then((s) => setSessions(s as typeof sessions));
-  }, []);
-  return sessions;
 }

@@ -74,7 +74,4 @@ export async function exportSessionToDownloads(
   triggerBrowserDownload(apiUrl(`/sessions/${encodeURIComponent(sessionId)}/download/json`), `${base}.json`);
 }
 
-/** @deprecated Use exportSessionToDownloads — recordings default to project data/raw/ only. */
-export const downloadSessionToDevice = exportSessionToDownloads;
-
 export const PROJECT_RECORDINGS_PATH = "neuro-project/data/raw/";

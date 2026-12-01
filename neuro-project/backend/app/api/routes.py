@@ -1,80 +1,194 @@
-"""REST API routes."""
+"""REST API routes.
+
+Every request body is a Pydantic model with explicit bounds, so malformed input
+is rejected with HTTP 422 before it reaches the runtime.
+"""
 
 from __future__ import annotations
 
-from typing import Optional
+import json
+import re
+from dataclasses import asdict
+from datetime import datetime, timezone
+from typing import Annotated, Literal, Optional
 
-from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field, field_validator
 
+from backend.app import __version__
+from backend.app.acquisition.demo_source import DemoSyntheticSource
 from backend.app.api.errors import to_http_error
-from backend.app.config import RAW_DIR, config
-from backend.app.signal_processing.band_settings import ALL_BAND_KEYS, get_enabled_bands, set_enabled_bands
-from backend.app.firmware_upload import FirmwareUploadError, upload_esp32_firmware
+from backend.app.config import DATA_DIR, MODELS_DIR, RAW_DIR, config
+from backend.app.experiments.protocols import PROTOCOLS, STIMULUS_TYPES
+from backend.app.experiments.summary import load_summary
+from backend.app.firmware_upload import upload_esp32_firmware
+from backend.app.logging_setup import get_logger
 from backend.app.ml.train import train_and_select
 from backend.app.service import runtime
-from pydantic import BaseModel
+from backend.app.signal_processing.band_settings import ALL_BAND_KEYS, get_enabled_bands, set_enabled_bands
+from backend.app.storage.settings_store import settings_store
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/api")
 
+SESSION_ID_RE = r"^[A-Za-z0-9_-]{1,64}$"
+# COM12, /dev/ttyUSB0, /dev/cu.usbserial-0001 ...
+PORT_RE = r"^[A-Za-z0-9_./\\:-]{1,64}$"
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
-class ConnectRequest(BaseModel):
-    port: Optional[str] = None
-
-
-class FirmwareUploadRequest(BaseModel):
-    port: Optional[str] = None
-
-
-class DemoRequest(BaseModel):
-    mode: str = "alpha"
-
-
-class RecordingStartRequest(BaseModel):
-    participant_alias: str = "anonymous"
-    protocol: str = "manual"
-    notes: str = ""
+SessionId = Annotated[str, Path(pattern=SESSION_ID_RE, description="Recording session id")]
+BandName = Literal["delta", "theta", "alpha", "beta", "gamma"]
+RecordingLabel = Literal["", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"]
+TrainLabel = Literal["BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"]
+DemoMode = Literal[DemoSyntheticSource.MODES]  # type: ignore[valid-type]
 
 
-class ExperimentStartRequest(BaseModel):
+def _clean_text(value: str, *, default: str = "") -> str:
+    value = _CONTROL_CHARS.sub(" ", value or "").strip()
+    return value or default
+
+
+class _Strict(BaseModel):
+    model_config = {"extra": "forbid", "str_max_length": 2000}
+
+
+class ConnectRequest(_Strict):
+    port: Optional[str] = Field(default=None, pattern=PORT_RE)
+
+
+class FirmwareUploadRequest(_Strict):
+    port: Optional[str] = Field(default=None, pattern=PORT_RE)
+
+
+class DemoRequest(_Strict):
+    mode: DemoMode = "alpha"
+
+
+class ParticipantMixin(_Strict):
+    participant_alias: str = Field(default="anonymous", max_length=64)
+
+    @field_validator("participant_alias")
+    @classmethod
+    def _alias(cls, v: str) -> str:
+        return _clean_text(v, default="anonymous")
+
+
+class RecordingStartRequest(ParticipantMixin):
+    protocol: str = Field(default="manual", pattern=r"^[A-Za-z0-9_-]{1,40}$")
+    notes: str = Field(default="", max_length=500)
+
+    @field_validator("notes")
+    @classmethod
+    def _notes(cls, v: str) -> str:
+        return _clean_text(v)
+
+
+class ExperimentStartRequest(ParticipantMixin):
     protocol: str = "eyes_open_vs_closed"
 
-
-class EventRequest(BaseModel):
-    stimulus_type: str
-    trial_id: str = "manual"
-    phase: str = "stimulus"
-    instruction: str = ""
-
-
-class BandsRequest(BaseModel):
-    enabled: list[str]
+    @field_validator("protocol")
+    @classmethod
+    def _protocol(cls, v: str) -> str:
+        if v not in PROTOCOLS:
+            raise ValueError(f"Unknown protocol (choose {', '.join(PROTOCOLS)})")
+        return v
 
 
-class RecordingLabelRequest(BaseModel):
-    label: str
+class EventRequest(_Strict):
+    stimulus_type: Literal[STIMULUS_TYPES]  # type: ignore[valid-type]
+    trial_id: str = Field(default="manual", pattern=r"^[A-Za-z0-9_-]{1,40}$")
+    phase: Literal["baseline", "stimulus", "recovery", "manual"] = "stimulus"
+    instruction: str = Field(default="", max_length=200)
 
 
-class PlaybackRequest(BaseModel):
-    session_id: str
+class BandsRequest(_Strict):
+    enabled: list[BandName] = Field(min_length=1, max_length=len(ALL_BAND_KEYS))
 
 
-class TrainRequest(BaseModel):
-    session_ids: list[str] = []
-    labels: dict[str, str] = {}
+class RecordingLabelRequest(_Strict):
+    label: RecordingLabel
+
+
+class PlaybackRequest(_Strict):
+    session_id: str = Field(pattern=SESSION_ID_RE)
+
+
+class TrainRequest(_Strict):
+    session_ids: list[Annotated[str, Field(pattern=SESSION_ID_RE)]] = Field(default_factory=list, max_length=500)
+    labels: dict[Annotated[str, Field(pattern=SESSION_ID_RE)], TrainLabel] = Field(default_factory=dict)
     allow_synthetic: bool = False
+
+
+class SessionUpdateRequest(_Strict):
+    participant_alias: Optional[str] = Field(default=None, max_length=64)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("participant_alias")
+    @classmethod
+    def _alias(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _clean_text(v, default="anonymous")
+
+    @field_validator("notes")
+    @classmethod
+    def _notes(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _clean_text(v)
+
+
+class SessionExportRequest(_Strict):
+    session_ids: list[Annotated[str, Field(pattern=SESSION_ID_RE)]] = Field(min_length=1, max_length=500)
+
+
+class SettingsUpdateRequest(_Strict):
+    participant_alias: Optional[str] = Field(default=None, max_length=64)
+    serial_port: Optional[str] = Field(default=None, pattern=PORT_RE)
+    demo_mode: Optional[DemoMode] = None
+    default_protocol: Optional[str] = None
+    auto_retrain: Optional[bool] = None
+    enabled_bands: Optional[list[BandName]] = Field(default=None, min_length=1, max_length=len(ALL_BAND_KEYS))
+
+    @field_validator("participant_alias")
+    @classmethod
+    def _alias(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else _clean_text(v, default="anonymous")
+
+    @field_validator("default_protocol")
+    @classmethod
+    def _protocol(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in PROTOCOLS:
+            raise ValueError(f"Unknown protocol (choose {', '.join(PROTOCOLS)})")
+        return v
+
+
+# ---- health / meta -----------------------------------------------------------
+
+
+@router.get("/health")
+def health():
+    """Liveness + readiness in one call; 200 while the process can serve requests."""
+    data_ok = DATA_DIR.exists() and DATA_DIR.is_dir()
+    return {
+        "status": "ok" if data_ok else "degraded",
+        "version": __version__,
+        "data_dir_ok": data_ok,
+        **runtime.health(),
+    }
 
 
 @router.get("/serial/ports")
 def serial_ports():
     from backend.app.firmware_upload import guess_esp32_port, list_serial_ports_detailed
 
-    items = list_serial_ports_detailed()
-    return {
-        "ports": [p["device"] for p in items],
-        "details": items,
-        "recommended": guess_esp32_port(),
-    }
+    try:
+        items = list_serial_ports_detailed()
+        return {
+            "ports": [p["device"] for p in items],
+            "details": items,
+            "recommended": guess_esp32_port(),
+        }
+    except Exception as exc:
+        raise to_http_error(exc, action="Port scan") from exc
 
 
 @router.get("/status")
@@ -101,7 +215,34 @@ def get_config():
         "window_seconds": config.window_seconds,
         "window_overlap": config.window_overlap,
         "mains_frequency": config.mains_frequency,
+        "protocols": {
+            name: {
+                "conditions": p.conditions,
+                "trials_per_condition": p.trials_per_condition,
+                "trial_seconds": p.baseline_seconds + p.stimulus_seconds + p.recovery_seconds,
+            }
+            for name, p in PROTOCOLS.items()
+        },
     }
+
+
+# ---- persisted settings ------------------------------------------------------
+
+
+@router.get("/settings")
+def get_settings():
+    return settings_store.get()
+
+
+@router.put("/settings")
+def put_settings(req: SettingsUpdateRequest):
+    changes = req.model_dump(exclude_none=True)
+    try:
+        if "enabled_bands" in changes:
+            changes["enabled_bands"] = sorted(set_enabled_bands(changes["enabled_bands"]))
+        return settings_store.update(changes)
+    except Exception as exc:
+        raise to_http_error(exc, action="Settings") from exc
 
 
 @router.get("/bands")
@@ -112,22 +253,25 @@ def get_bands():
 @router.post("/bands")
 def post_bands(req: BandsRequest):
     try:
-        enabled = set_enabled_bands(req.enabled)
-        return {"enabled": sorted(enabled)}
+        enabled = sorted(set_enabled_bands(list(req.enabled)))
+        settings_store.update({"enabled_bands": enabled})
+        return {"enabled": enabled}
     except ValueError as exc:
         raise to_http_error(exc, action="Bands") from exc
+
+
+# ---- acquisition -------------------------------------------------------------
 
 
 @router.post("/connect/serial")
 def connect_serial(req: ConnectRequest):
     try:
         runtime.connect_serial(req.port)
-        return {
-            "ok": True,
-            "port": runtime.source.port if hasattr(runtime.source, "port") else config.serial_port,
-            "esp32_connected": True,
-        }
+        port = runtime.source.port if hasattr(runtime.source, "port") else config.serial_port
+        settings_store.update({"serial_port": port})
+        return {"ok": True, "port": port, "esp32_connected": True}
     except Exception as exc:
+        log.warning("Serial connect failed: %s", exc)
         raise to_http_error(exc, action="Serial connect") from exc
 
 
@@ -136,9 +280,8 @@ def firmware_upload(req: FirmwareUploadRequest):
     try:
         runtime.disconnect()
         return upload_esp32_firmware(req.port or config.serial_port)
-    except FirmwareUploadError as exc:
-        raise to_http_error(exc, action="Upload") from exc
     except Exception as exc:
+        log.warning("Firmware upload failed: %s", exc)
         raise to_http_error(exc, action="Upload") from exc
 
 
@@ -146,6 +289,7 @@ def firmware_upload(req: FirmwareUploadRequest):
 def connect_demo(req: DemoRequest):
     try:
         runtime.connect_demo(req.mode)
+        settings_store.update({"demo_mode": req.mode})
         return {"ok": True, "mode": req.mode, "simulation_mode": True}
     except Exception as exc:
         raise to_http_error(exc, action="Demo connect") from exc
@@ -160,10 +304,17 @@ def disconnect():
         raise to_http_error(exc, action="Disconnect") from exc
 
 
+# ---- recording ---------------------------------------------------------------
+
+
 @router.post("/recording/start")
 def recording_start(req: RecordingStartRequest):
     try:
+        if runtime.experiment.active:
+            # The experiment owns the open recording; replacing it would drop its labels.
+            raise ValueError("A guided experiment is recording — stop the experiment first")
         meta = runtime.recording.start(req.participant_alias, req.protocol, req.notes)
+        settings_store.update({"participant_alias": req.participant_alias})
         return meta.to_dict()
     except Exception as exc:
         raise to_http_error(exc, action="Recording start") from exc
@@ -172,9 +323,13 @@ def recording_start(req: RecordingStartRequest):
 @router.post("/recording/stop")
 def recording_stop():
     try:
+        if runtime.experiment.active:
+            raise ValueError("A guided experiment is recording — stop the experiment first")
         if not runtime.recording.active:
             return {"ok": True, "active": False, "message": "No recording was in progress"}
         meta = runtime.recording.stop()
+        if meta and meta.sample_count:
+            runtime.maybe_auto_retrain()  # new labeled data -> refresh the model in the background
         if not meta:
             return {"ok": True, "active": False, "message": "Recording stopped but no session metadata"}
         payload = meta.to_dict()
@@ -200,12 +355,7 @@ def recording_label(req: RecordingLabelRequest):
         raise to_http_error(exc, action="Recording label") from exc
 
 
-def _safe_session_id(session_id: str) -> str:
-    import re
-
-    if not re.fullmatch(r"[a-zA-Z0-9_-]+", session_id or ""):
-        raise ValueError("Invalid session id")
-    return session_id
+# ---- sessions ----------------------------------------------------------------
 
 
 @router.get("/sessions")
@@ -226,81 +376,121 @@ def sessions_training():
         raise to_http_error(exc, action="Sessions training") from exc
 
 
+def _export_response(ids: list[str]) -> Response:
+    body = runtime.recording.export_zip(ids)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    name = f"neuro_sessions_{stamp}.zip" if len(ids) > 1 else f"{ids[0]}.zip"
+    return Response(
+        content=body,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@router.post("/sessions/export")
+def export_sessions(req: SessionExportRequest):
+    """ZIP of the selected sessions (CSV, metadata, experiment summary)."""
+    try:
+        return _export_response(list(dict.fromkeys(req.session_ids)))
+    except Exception as exc:
+        raise to_http_error(exc, action="Export") from exc
+
+
+@router.get("/sessions/export")
+def export_sessions_get(ids: str = Query(..., max_length=20000, description="Comma-separated session ids")):
+    """Same as POST, for plain download links (``?ids=a,b,c``)."""
+    try:
+        req = SessionExportRequest(session_ids=[s for s in ids.split(",") if s])
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="ids must be comma-separated session ids") from exc
+    return export_sessions(req)
+
+
 @router.get("/sessions/{session_id}")
-def get_session(session_id: str):
+def get_session(session_id: SessionId):
     from backend.app.ml.session_labels import session_training_row
 
     try:
-        sid = _safe_session_id(session_id)
-        return session_training_row(sid)
-    except FileNotFoundError as exc:
-        raise to_http_error(exc, action="Session") from exc
+        return session_training_row(session_id)
     except Exception as exc:
         raise to_http_error(exc, action="Session") from exc
 
 
-@router.delete("/sessions/{session_id}")
-def delete_session(session_id: str):
+@router.patch("/sessions/{session_id}")
+def update_session(session_id: SessionId, req: SessionUpdateRequest):
     try:
-        sid = _safe_session_id(session_id)
-        if runtime.playback_mode and getattr(runtime.playback, "session_id", None) == sid:
+        return runtime.recording.update_metadata(session_id, req.model_dump(exclude_none=True))
+    except Exception as exc:
+        raise to_http_error(exc, action="Update session") from exc
+
+
+@router.delete("/sessions/{session_id}")
+def delete_session(session_id: SessionId):
+    try:
+        if runtime.recording.active and runtime.recording.session_id == session_id:
+            raise ValueError("Stop the recording before deleting it")
+        if runtime.playback_mode and getattr(runtime.playback, "session_id", None) == session_id:
             runtime.disconnect()
-        runtime.recording.delete_session(sid)
-        return {"ok": True, "session_id": sid}
+        runtime.recording.delete_session(session_id)
+        return {"ok": True, "session_id": session_id}
     except Exception as exc:
         raise to_http_error(exc, action="Delete session") from exc
 
 
-@router.get("/sessions/{session_id}/download/csv")
-def download_session_csv(session_id: str):
+@router.get("/sessions/{session_id}/summary")
+def session_summary(session_id: SessionId):
+    """Per-trial / per-condition results of the guided experiment in this session."""
     try:
-        sid = _safe_session_id(session_id)
-        path = RAW_DIR / f"{sid}.csv"
+        return load_summary(session_id)
+    except Exception as exc:
+        raise to_http_error(exc, action="Session summary") from exc
+
+
+@router.get("/sessions/{session_id}/download/csv")
+def download_session_csv(session_id: SessionId):
+    try:
+        path = RAW_DIR / f"{session_id}.csv"
         if not path.exists():
-            raise FileNotFoundError(f"Session not found: {sid}")
-        return FileResponse(path, filename=f"{sid}.csv", media_type="text/csv")
+            raise FileNotFoundError(f"Session not found: {session_id}")
+        return FileResponse(path, filename=f"{session_id}.csv", media_type="text/csv")
     except Exception as exc:
         raise to_http_error(exc, action="Download") from exc
 
 
 @router.get("/sessions/{session_id}/download/json")
-def download_session_json(session_id: str):
-    import json
-
-    from fastapi.responses import Response
-
+def download_session_json(session_id: SessionId):
     from backend.app.ml.session_labels import session_training_row
 
     try:
-        sid = _safe_session_id(session_id)
-        path = RAW_DIR / f"{sid}.json"
+        path = RAW_DIR / f"{session_id}.json"
         if path.exists():
-            return FileResponse(path, filename=f"{sid}.json", media_type="application/json")
-        csv_path = RAW_DIR / f"{sid}.csv"
+            return FileResponse(path, filename=f"{session_id}.json", media_type="application/json")
+        csv_path = RAW_DIR / f"{session_id}.csv"
         if not csv_path.exists():
-            raise FileNotFoundError(f"Session not found: {sid}")
-        summary = session_training_row(sid)
-        body = json.dumps(summary, indent=2)
+            raise FileNotFoundError(f"Session not found: {session_id}")
+        body = json.dumps(session_training_row(session_id), indent=2)
         return Response(
             content=body,
             media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{sid}.json"'},
+            headers={"Content-Disposition": f'attachment; filename="{session_id}.json"'},
         )
     except Exception as exc:
         raise to_http_error(exc, action="Download") from exc
 
 
 @router.get("/sessions/{session_id}/download")
-def download_session(session_id: str):
+def download_session(session_id: SessionId):
     return download_session_csv(session_id)
+
+
+# ---- playback / compare --------------------------------------------------------
 
 
 @router.post("/playback/load")
 def playback_load(req: PlaybackRequest):
     try:
-        sid = _safe_session_id(req.session_id)
-        csv_path = RAW_DIR / f"{sid}.csv"
-        if not csv_path.exists():
+        sid = req.session_id
+        if not (RAW_DIR / f"{sid}.csv").exists():
             raise FileNotFoundError(f"No recording file for session {sid}")
         snapshot = runtime.connect_playback(sid)
         return {"ok": True, "playback_mode": True, "session_id": sid, **snapshot}
@@ -325,9 +515,8 @@ def playback_resume():
 @router.post("/compare/start")
 def compare_start(req: PlaybackRequest):
     try:
-        sid = _safe_session_id(req.session_id)
-        csv_path = RAW_DIR / f"{sid}.csv"
-        if not csv_path.exists():
+        sid = req.session_id
+        if not (RAW_DIR / f"{sid}.csv").exists():
             raise FileNotFoundError(f"No recording file for session {sid}")
         snapshot = runtime.start_compare_playback(sid)
         return {"ok": True, "session_id": sid, "compare": snapshot}
@@ -341,11 +530,32 @@ def compare_stop():
     return {"ok": True}
 
 
+# ---- experiments ---------------------------------------------------------------
+
+
+@router.get("/experiment/protocols")
+def experiment_protocols():
+    return {
+        name: {
+            "conditions": p.conditions,
+            "trials_per_condition": p.trials_per_condition,
+            "baseline_seconds": p.baseline_seconds,
+            "stimulus_seconds": p.stimulus_seconds,
+            "recovery_seconds": p.recovery_seconds,
+            "total_seconds": len(p.conditions)
+            * p.trials_per_condition
+            * (p.baseline_seconds + p.stimulus_seconds + p.recovery_seconds),
+        }
+        for name, p in PROTOCOLS.items()
+    }
+
+
 @router.post("/experiment/start")
 def experiment_start(req: ExperimentStartRequest):
     try:
-        runtime.experiment.start(req.protocol, runtime.recording.session_id)
-        return runtime.experiment.get_state()
+        state = runtime.start_experiment(req.protocol, req.participant_alias)
+        settings_store.update({"participant_alias": req.participant_alias, "default_protocol": req.protocol})
+        return state
     except Exception as exc:
         raise to_http_error(exc, action="Experiment start") from exc
 
@@ -353,10 +563,15 @@ def experiment_start(req: ExperimentStartRequest):
 @router.post("/experiment/stop")
 def experiment_stop():
     try:
-        runtime.experiment.stop()
-        return runtime.experiment.get_state()
+        return runtime.stop_experiment()
     except Exception as exc:
         raise to_http_error(exc, action="Experiment stop") from exc
+
+
+@router.get("/experiment/summary")
+def experiment_summary():
+    """Trial results of the running experiment, or of the last one that finished."""
+    return runtime.get_experiment_summary()
 
 
 @router.post("/events")
@@ -367,25 +582,56 @@ def add_event(req: EventRequest):
             req.trial_id,
             runtime.recording.session_id or runtime.experiment.session_id or "manual",
             req.phase,
-            req.instruction,
+            _clean_text(req.instruction),
         )
-        from dataclasses import asdict
-
         return asdict(ev)
     except Exception as exc:
         raise to_http_error(exc, action="Event") from exc
 
 
-@router.get("/models")
-def get_models():
-    from backend.app.config import MODELS_DIR
+# ---- models ----------------------------------------------------------------------
 
+
+def _read_model_metadata() -> Optional[dict]:
     meta_path = MODELS_DIR / "model_metadata.json"
     if not meta_path.exists():
-        return {"trained": False}
-    import json
+        return None
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.error("Model metadata unreadable: %s", exc)
+        raise HTTPException(status_code=500, detail="Model metadata file is corrupt — retrain the model") from exc
 
-    return {"trained": True, "metadata": json.loads(meta_path.read_text(encoding="utf-8"))}
+
+@router.get("/models")
+def get_models():
+    meta = _read_model_metadata()
+    if meta is None:
+        return {"trained": False}
+    return {"trained": True, "metadata": meta}
+
+
+@router.post("/models/train/start")
+def train_models_start(req: TrainRequest | None = None):
+    """Start training in the background; poll ``/models/train/status``."""
+    body = req or TrainRequest()
+    return runtime.trainer.start(
+        session_ids=body.session_ids or None,
+        session_labels=dict(body.labels) or None,
+        allow_synthetic=body.allow_synthetic,
+    )
+
+
+@router.get("/models/train/status")
+def train_models_status():
+    return runtime.trainer.status()
+
+
+@router.get("/models/history")
+def model_history():
+    from backend.app.ml.train import read_history
+
+    return {"history": read_history()}
 
 
 @router.post("/models/train")
@@ -394,21 +640,30 @@ def train_models(req: TrainRequest | None = None):
         body = req or TrainRequest()
         result = train_and_select(
             session_ids=body.session_ids or None,
-            session_labels=body.labels or None,
+            session_labels=dict(body.labels) or None,
             allow_synthetic=body.allow_synthetic,
         )
         runtime.inference._load_model()
+        log.info("Model trained (%s)", (result.get("metadata") or {}).get("data_source", "?"))
         return result
     except Exception as exc:
+        log.warning("Model training failed: %s", exc)
         raise to_http_error(exc, action="Model training") from exc
 
 
 @router.get("/models/metrics")
 def model_metrics():
-    from backend.app.config import MODELS_DIR
-    import json
-
-    meta_path = MODELS_DIR / "model_metadata.json"
-    if not meta_path.exists():
+    meta = _read_model_metadata()
+    if meta is None:
         raise to_http_error(ValueError("No trained model"), action="Model metrics")
-    return json.loads(meta_path.read_text(encoding="utf-8"))
+    return meta
+
+
+# ---- hardware ---------------------------------------------------------------------
+
+
+@router.post("/buzzer/test")
+def buzzer_test():
+    """Single test beep — lets the user check the buzzer wiring from the UI."""
+    runtime.pulse_buzzer(1)
+    return {"ok": True, "hardware": runtime._hardware_source() is not None}

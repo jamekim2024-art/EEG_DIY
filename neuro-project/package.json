@@ -1,10 +1,13 @@
 {
   "name": "neuro-project",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Educational biosignal stack — not a medical device",
   "scripts": {
     "start": "node scripts/start.js",
+    "start:prod": "node scripts/start.js --prod",
+    "build": "npm --prefix frontend ci && npm --prefix frontend run build",
+    "test": "python -m pytest -q && npm --prefix frontend exec -- tsc --noEmit",
     "upload": "python scripts/upload_firmware.py",
     "plotter": "python tools/serial_plotter.py --port COM5"
   }

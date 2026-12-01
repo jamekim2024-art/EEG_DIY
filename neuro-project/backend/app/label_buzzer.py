@@ -1,9 +1,29 @@
-"""When to pulse the hardware buzzer on recording label changes."""
+"""When (and how many times) to pulse the hardware buzzer as an audio cue.
+
+The participant cannot read the screen with eyes closed, so every change that
+needs them to act is announced by beeps:
+
+* manual label change away from EYES_CLOSED -> 1 beep ("open your eyes")
+* experiment stimulus onset                 -> 1 beep ("do the task now")
+* experiment stimulus end (recovery)        -> 2 beeps ("stop, relax")
+* experiment finished / stopped             -> 3 beeps
+"""
 
 from __future__ import annotations
 
-CUE_TARGETS = frozenset({"BLINK", "EYES_OPEN"})
+CUE_GAP_S = 0.4  # firmware beep is 250 ms; leave a clear gap between beeps
+
+EXPERIMENT_PHASE_BEEPS = {
+    "stimulus": 1,
+    "recovery": 2,
+    "done": 3,
+    "stopped": 3,
+}
 
 
 def should_pulse_label_buzzer(previous: str, new: str) -> bool:
-    return previous == "EYES_CLOSED" and new in CUE_TARGETS
+    return previous == "EYES_CLOSED" and new != "EYES_CLOSED"
+
+
+def experiment_phase_beeps(phase: str) -> int:
+    return EXPERIMENT_PHASE_BEEPS.get(phase, 0)

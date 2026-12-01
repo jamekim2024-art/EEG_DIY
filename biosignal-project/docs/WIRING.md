@@ -108,6 +108,8 @@ I2C address with ADDR→GND: **0x48**
 | NPN collector | buzzer negative (−) |
 | ESP32 5V | buzzer positive (+) |
 
+Active buzzer only — no flyback diode in this build.
+
 ---
 
 ## I. USB

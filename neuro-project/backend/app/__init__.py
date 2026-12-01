@@ -1,1 +1,3 @@
-"""Package init files."""
+"""Neuro-project backend application package."""
+
+__version__ = "1.1.0"

@@ -7,6 +7,8 @@ const DEMO_MODES = [
   { id: "alpha", label: "Alpha (relaxed)", hint: "8–13 Hz dominant" },
   { id: "beta", label: "Beta (focused)", hint: "13–30 Hz dominant" },
   { id: "gamma", label: "Gamma (active)", hint: "30–45 Hz — noisy" },
+  { id: "theta", label: "Theta (drowsy)", hint: "4–8 Hz dominant" },
+  { id: "delta", label: "Delta (deep sleep)", hint: "0.5–4 Hz dominant" },
   { id: "blink", label: "Blink artifacts", hint: "Simulated eye blinks" },
   { id: "noise", label: "Noise", hint: "Random interference" },
 ];

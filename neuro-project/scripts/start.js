@@ -1,14 +1,23 @@
 /**
- * One command: backend + dashboard + serial plotter (no ESP32 upload).
- * Usage: npm start
+ * One command: backend + dashboard (+ optional serial plotter). No ESP32 upload.
+ *
+ *   npm start              dev: FastAPI on :8000 + Vite dev server on :5173 (hot reload)
+ *   npm run start:prod     production: builds frontend if needed, FastAPI serves it on :8000
+ *
+ * Flags: --prod, --rebuild (force frontend build), --no-open (don't launch a browser)
  */
-const { spawn, execSync } = require("child_process");
+const { spawn, spawnSync, execSync } = require("child_process");
+const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const os = require("os");
 
 const root = path.join(__dirname, "..");
+const frontendDir = path.join(root, "frontend");
 const isWin = os.platform() === "win32";
+const args = new Set(process.argv.slice(2));
+const PROD = args.has("--prod") || process.env.NODE_ENV === "production";
+const OPEN_BROWSER = !args.has("--no-open") && process.env.NEURO_OPEN_BROWSER !== "0";
 const API_PORT = Number(process.env.NEURO_API_PORT || 8000);
 const port = process.env.NEURO_SERIAL_PORT || "COM5";
 const env = {
@@ -16,6 +25,8 @@ const env = {
   PYTHONUNBUFFERED: "1",
   NEURO_AUTO_CONNECT: process.env.NEURO_AUTO_CONNECT || "",
   NEURO_SERIAL_PORT: port,
+  // Dev uses the Vite server; prod has the backend serve frontend/dist.
+  NEURO_SERVE_FRONTEND: PROD ? "1" : process.env.NEURO_SERVE_FRONTEND || "0",
 };
 
 const children = [];
@@ -66,7 +77,54 @@ function runNpmDev(cwd) {
   return run("frontend", "npm", ["run", "dev"], cwd);
 }
 
+function newestMtime(dir) {
+  let newest = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    const t = entry.isDirectory() ? newestMtime(p) : fs.statSync(p).mtimeMs;
+    if (t > newest) newest = t;
+  }
+  return newest;
+}
+
+function frontendBuildIsStale() {
+  const index = path.join(frontendDir, "dist", "index.html");
+  if (!fs.existsSync(index)) return true;
+  const built = fs.statSync(index).mtimeMs;
+  const sources = [
+    path.join(frontendDir, "src"),
+    path.join(frontendDir, "index.html"),
+    path.join(frontendDir, "package.json"),
+  ];
+  return sources.some((p) => {
+    if (!fs.existsSync(p)) return false;
+    const t = fs.statSync(p).isDirectory() ? newestMtime(p) : fs.statSync(p).mtimeMs;
+    return t > built;
+  });
+}
+
+function npm(argv, cwd) {
+  const res = isWin
+    ? spawnSync("cmd", ["/c", "npm", ...argv], { cwd, stdio: "inherit", windowsHide: true })
+    : spawnSync("npm", argv, { cwd, stdio: "inherit" });
+  return res.status === 0;
+}
+
+function ensureFrontendBuild() {
+  if (!fs.existsSync(path.join(frontendDir, "node_modules"))) {
+    console.log("[start] Installing frontend dependencies (npm ci)…");
+    if (!npm(["ci"], frontendDir)) throw new Error("npm ci failed in frontend/");
+  }
+  if (args.has("--rebuild") || frontendBuildIsStale()) {
+    console.log("[start] Building dashboard (npm run build)…");
+    if (!npm(["run", "build"], frontendDir)) throw new Error("Frontend build failed");
+  } else {
+    console.log("[start] Dashboard build is up to date (frontend/dist).");
+  }
+}
+
 function openBrowser(url) {
+  if (!OPEN_BROWSER) return;
   if (isWin) {
     spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", shell: false });
   } else if (os.platform() === "darwin") {
@@ -108,13 +166,13 @@ function killPid(pid) {
   }
 }
 
-function gracefulDisconnect(portNum) {
+function gracefulDisconnect(portNum, apiPath = "/api/disconnect") {
   return new Promise((resolve) => {
     const req = http.request(
       {
         hostname: "127.0.0.1",
         port: portNum,
-        path: "/api/disconnect",
+        path: apiPath,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         timeout: 2000,
@@ -154,7 +212,7 @@ async function freePort(portNum, { graceful = false } = {}) {
 function pingBackend(portNum) {
   return new Promise((resolve) => {
     const req = http.get(
-      { hostname: "127.0.0.1", port: portNum, path: "/api/status", timeout: 3000 },
+      { hostname: "127.0.0.1", port: portNum, path: "/api/health", timeout: 3000 },
       (res) => {
         res.resume();
         resolve(res.statusCode === 200);
@@ -186,10 +244,12 @@ async function waitForBackend(child, maxMs = 90000) {
 }
 
 async function main() {
-  console.log("=== Neuro-project: npm start ===");
+  console.log(`=== Neuro-project: ${PROD ? "production" : "development"} ===`);
   console.log(`Serial port: ${port} (set NEURO_SERIAL_PORT to override)`);
   console.log(`Python: ${PYTHON}`);
   console.log("Educational prototype — NOT a medical device.\n");
+
+  if (PROD) ensureFrontendBuild();
 
   await freePort(API_PORT, { graceful: true });
 
@@ -207,6 +267,14 @@ async function main() {
     return;
   }
   console.log("\n[start] Backend ready.");
+
+  if (PROD) {
+    const url = `http://127.0.0.1:${API_PORT}`;
+    openBrowser(url);
+    console.log(`\nDashboard + API: ${url}   (health: ${url}/api/health)`);
+    console.log("Press Ctrl+C to stop.\n");
+    return;
+  }
 
   await freePort(5173);
 
@@ -226,8 +294,14 @@ async function main() {
   }, 3000);
 }
 
-function shutdown(code = 0) {
+let shuttingDown = false;
+async function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log("\nShutting down…");
+  // Stop acquisition/experiments over HTTP first so open recordings are flushed.
+  await gracefulDisconnect(API_PORT, "/api/recording/stop");
+  await gracefulDisconnect(API_PORT);
   for (const child of children) {
     if (!child.killed) {
       if (isWin) spawn("cmd", ["/c", "taskkill", "/PID", String(child.pid), "/F", "/T"], { stdio: "ignore" });

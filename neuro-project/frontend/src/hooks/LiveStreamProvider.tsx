@@ -26,6 +26,7 @@ export function LiveStreamProvider({ children }: { children: ReactNode }) {
   const pendingStatus = useRef<SystemStatus | null | undefined>(undefined);
   const pendingData = useRef<LivePayload | undefined>(undefined);
   const rafId = useRef<number | null>(null);
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusRef = useRef<SystemStatus | null>(null);
   const dataRef = useRef<LivePayload>({});
 
@@ -83,7 +84,10 @@ export function LiveStreamProvider({ children }: { children: ReactNode }) {
         ws.close();
       };
       const flushPending = () => {
+        if (rafId.current != null) cancelAnimationFrame(rafId.current);
+        if (flushTimer.current != null) clearTimeout(flushTimer.current);
         rafId.current = null;
+        flushTimer.current = null;
         if (gen !== mountGen.current) return;
         if (pendingStatus.current !== undefined) {
           const next = pendingStatus.current ?? null;
@@ -103,9 +107,13 @@ export function LiveStreamProvider({ children }: { children: ReactNode }) {
         }
       };
 
+      // rAF batches renders to the display, but browsers pause it for hidden,
+      // minimized or occluded windows — which froze bands/trace on stale values.
+      // A timer fallback guarantees updates still land (~6 Hz worst case).
       const scheduleFlush = () => {
-        if (rafId.current != null) return;
+        if (rafId.current != null || flushTimer.current != null) return;
         rafId.current = requestAnimationFrame(flushPending);
+        flushTimer.current = setTimeout(flushPending, 160);
       };
 
       ws.onmessage = (ev) => {
@@ -125,6 +133,10 @@ export function LiveStreamProvider({ children }: { children: ReactNode }) {
     return () => {
       mountGen.current += 1;
       clearReconnect();
+      if (rafId.current != null) cancelAnimationFrame(rafId.current);
+      if (flushTimer.current != null) clearTimeout(flushTimer.current);
+      rafId.current = null;
+      flushTimer.current = null;
       closeSocket();
     };
   }, []);

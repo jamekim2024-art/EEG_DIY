@@ -4,7 +4,38 @@ function wfKey(w: LivePayload["waveform"]) {
   if (!w) return "0";
   const s = w.filtered?.length ?? w.raw?.length ?? 0;
   const t = w.time_s?.length ? w.time_s[w.time_s.length - 1] : 0;
-  return `${s}:${t}`;
+  const f = w.filtered;
+  if (!f?.length) return `${s}:${t}`;
+  const last = f[f.length - 1];
+  const mid = f[Math.floor(f.length / 2)];
+  let min = f[0];
+  let max = f[0];
+  const step = Math.max(1, Math.floor(f.length / 32));
+  for (let i = 0; i < f.length; i += step) {
+    const v = f[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return `${s}:${t}:${last.toFixed(4)}:${mid.toFixed(4)}:${min.toFixed(4)}:${max.toFixed(4)}`;
+}
+
+function bandsKey(bands: LivePayload["bands"]) {
+  if (!bands) return "";
+  const keys = ["delta", "theta", "alpha", "beta", "gamma"] as const;
+  return keys
+    .map((k) => {
+      const rel = bands[k]?.relative;
+      return rel === undefined ? "x" : rel.toFixed(4);
+    })
+    .join(",");
+}
+
+function experimentKey(s: SystemStatus) {
+  const e = s.experiment;
+  if (!e) return "";
+  const c = e.current;
+  const remaining = c ? Math.ceil(c.remaining_seconds) : -1;
+  return `${e.active}:${e.protocol}:${e.trials_completed}:${c?.trial_number}:${c?.phase}:${remaining}`;
 }
 
 export function statusStreamEqual(a: SystemStatus | null | undefined, b: SystemStatus | null | undefined): boolean {
@@ -18,7 +49,9 @@ export function statusStreamEqual(a: SystemStatus | null | undefined, b: SystemS
     a.recording === b.recording &&
     a.recording_label === b.recording_label &&
     a.playback_mode === b.playback_mode &&
-    a.demo_mode === b.demo_mode
+    a.demo_mode === b.demo_mode &&
+    a.buzzer_cue_count === b.buzzer_cue_count &&
+    experimentKey(a) === experimentKey(b)
   );
 }
 
@@ -27,6 +60,9 @@ export function dataStreamEqual(a: LivePayload, b: LivePayload): boolean {
     wfKey(a.waveform) === wfKey(b.waveform) &&
     a.prediction === b.prediction &&
     a.timestamp === b.timestamp &&
-    JSON.stringify(a.bands) === JSON.stringify(b.bands)
+    bandsKey(a.bands) === bandsKey(b.bands) &&
+    a.bands_status === b.bands_status &&
+    a.artifact?.type === b.artifact?.type &&
+    a.artifact?.blink_count === b.artifact?.blink_count
   );
 }

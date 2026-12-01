@@ -17,21 +17,27 @@ from backend.app.acquisition.sample_buffer import SampleBuffer
 from backend.app.acquisition.serial_reader import SerialADS1015Source
 from backend.app.config import config
 from backend.app.experiments.manager import ExperimentManager
+from backend.app.experiments.summary import aggregate_trial, save_summary, summarize_trials
 from backend.app.firmware_upload import FirmwareUploadError, resolve_upload_port
 from backend.app.ml.inference import InferenceEngine
+from backend.app.ml.trainer_service import TrainerService
 from backend.app.signal_processing.artifacts import detect_artifacts
 from backend.app.signal_processing.band_settings import get_enabled_bands
 from backend.app.signal_processing.waveform_display import build_display_waveform
-from backend.app.label_buzzer import should_pulse_label_buzzer
+from backend.app.label_buzzer import CUE_GAP_S, experiment_phase_beeps, should_pulse_label_buzzer
+from backend.app.logging_setup import get_logger
 from backend.app.storage.recordings import RecordingStore
+
+log = get_logger(__name__)
 
 
 class NeuroRuntime:
     def __init__(self) -> None:
         self.buffer = SampleBuffer()
         self.recording = RecordingStore()
-        self.experiment = ExperimentManager()
+        self.experiment = ExperimentManager(on_phase=self._on_experiment_phase)
         self.inference = InferenceEngine()
+        self.trainer = TrainerService(on_trained=lambda _r: self.inference._load_model())
         self.compare = ComparePlaybackEngine()
         self.source: Optional[BaseSignalSource] = None
         self.playback: Optional[FilePlaybackSource] = None
@@ -49,6 +55,18 @@ class NeuroRuntime:
         self._lead_candidate_since: float = 0.0
         self._cue_buzzer_until: float = 0.0
         self._bands_ema: Dict[str, Dict[str, float]] = {}
+        self._last_display_bands: Dict = {}
+        self._cue_count: int = 0
+        self._experiment_trial_id: str = ""
+        self._experiment_owns_recording = False
+        # Trial results: analysis windows collected during the current stimulus phase.
+        self._trial_lock = threading.Lock()
+        self._stimulus_windows: list[Dict] = []
+        self._stimulus_trial: Optional[tuple[str, int, str]] = None
+        self._trial_results: list[Dict] = []
+        self.last_experiment_summary: Optional[Dict] = None
+        self.started_at = time.time()
+        self._last_analysis_error_log = 0.0
 
     def connect_serial(self, port: Optional[str] = None) -> None:
         try:
@@ -70,8 +88,9 @@ class NeuroRuntime:
             try:
                 source.stop()
             except Exception:
-                pass
+                log.debug("cleanup after failed serial start", exc_info=True)
             raise
+        log.info("Serial source connected on %s", config.serial_port)
         self.source = source
         self._start_analysis()
 
@@ -86,6 +105,7 @@ class NeuroRuntime:
         )
         self.source.start()
         self._start_analysis()
+        log.info("Demo source started (mode=%s)", mode)
 
     def connect_playback(self, session_id: str) -> Dict:
         self._disconnect_source()
@@ -126,25 +146,155 @@ class NeuroRuntime:
     def stop_compare_playback(self) -> None:
         self.compare.stop()
 
+    ALLOWED_LABELS = frozenset({"", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"})
+
     def set_recording_label(self, label: str) -> str:
-        allowed = {"", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"}
-        if label not in allowed:
+        if label not in self.ALLOWED_LABELS:
             raise ValueError(f"Invalid label: {label}")
         prev = self.recording_label
         if should_pulse_label_buzzer(prev, label):
-            src = self.source
-            if (
-                src
-                and not self.demo_mode
-                and not self.playback_mode
-                and isinstance(src, SerialADS1015Source)
-                and src.connected
-            ):
-                if src.send_command("# cmd buzz"):
-                    self._cue_buzzer_until = time.time() + 0.35
+            self.pulse_buzzer(1)
         self._prev_recording_label = prev
         self.recording_label = label
         return label
+
+    def _hardware_source(self) -> Optional[SerialADS1015Source]:
+        src = self.source
+        if (
+            isinstance(src, SerialADS1015Source)
+            and src.connected
+            and not self.demo_mode
+            and not self.playback_mode
+        ):
+            return src
+        return None
+
+    def pulse_buzzer(self, beeps: int = 1) -> None:
+        """Sound ``beeps`` short cues on the ESP32 buzzer (GPIO26).
+
+        The UI mirrors the cue in demo/playback too, so trials can be rehearsed
+        without hardware.
+        """
+        if beeps <= 0:
+            return
+        self._cue_count += 1
+        self._cue_buzzer_until = time.time() + beeps * CUE_GAP_S
+        src = self._hardware_source()
+        if src is None:
+            return
+        src.send_command("# cmd buzz")
+        for i in range(1, beeps):
+            t = threading.Timer(i * CUE_GAP_S, src.send_command, args=("# cmd buzz",))
+            t.daemon = True
+            t.start()
+
+    # ---- guided experiments -------------------------------------------------
+
+    def start_experiment(self, protocol: str, participant_alias: str = "anonymous") -> Dict:
+        self.stop_experiment()
+        if not self.recording.active:
+            # Trials are only useful for training if the samples are saved with labels.
+            self.recording.start(participant_alias, protocol, "auto-started by experiment")
+            self._experiment_owns_recording = True
+        self.experiment.start(protocol, self.recording.session_id)
+        return self.experiment.get_state()
+
+    def stop_experiment(self) -> Dict:
+        self.experiment.stop()
+        return self.experiment.get_state()
+
+    def _on_experiment_phase(self, phase: str, condition: str, trial_id: str) -> None:
+        if phase == "baseline":
+            label = "REST"
+        elif phase == "stimulus":
+            label = condition
+        else:
+            # recovery is a transition (eyes re-opening etc.) -> leave unlabeled
+            label = ""
+        self._experiment_trial_id = trial_id if phase in ("baseline", "stimulus", "recovery") else ""
+        self._track_trial_phase(phase, condition, trial_id)
+        self._prev_recording_label = self.recording_label
+        self.recording_label = label
+        self.pulse_buzzer(experiment_phase_beeps(phase))
+        if phase in ("done", "stopped"):
+            self._finish_experiment_summary(phase)
+        if phase in ("done", "stopped") and self._experiment_owns_recording:
+            self._experiment_owns_recording = False
+            self.recording.stop()
+        if phase in ("done", "stopped"):
+            self.maybe_auto_retrain()
+
+    def maybe_auto_retrain(self) -> None:
+        """Retrain on all labeled recordings once new labeled data is saved."""
+        from backend.app.storage.settings_store import settings_store
+
+        if not settings_store.get().get("auto_retrain", True):
+            return
+        if self.recording.active:
+            return  # the file is still being written; retrain when it is closed
+        self.trainer.request_auto_retrain()
+
+    # ---- trial results ------------------------------------------------------
+
+    def _track_trial_phase(self, phase: str, condition: str, trial_id: str) -> None:
+        with self._trial_lock:
+            # Close the previous stimulus window whenever the phase moves on.
+            if self._stimulus_trial is not None and phase != "stimulus":
+                tid, number, cond = self._stimulus_trial
+                self._trial_results.append(
+                    aggregate_trial(tid, number, cond, self._stimulus_windows)
+                )
+                self._stimulus_trial = None
+                self._stimulus_windows = []
+            if phase == "stimulus":
+                current = self.experiment.current
+                number = current.trial_number if current else len(self._trial_results) + 1
+                self._stimulus_trial = (trial_id, number, condition)
+                self._stimulus_windows = []
+
+    def _collect_stimulus_window(self, payload: Dict) -> None:
+        if self._stimulus_trial is None or not payload:
+            return
+        with self._trial_lock:
+            if self._stimulus_trial is not None:
+                self._stimulus_windows.append(
+                    {
+                        "bands": payload.get("bands"),
+                        "prediction": payload.get("prediction"),
+                        "artifact": payload.get("artifact"),
+                        "signalQuality": payload.get("signalQuality"),
+                    }
+                )
+
+    def _finish_experiment_summary(self, status: str) -> None:
+        with self._trial_lock:
+            trials = list(self._trial_results)
+            self._trial_results = []
+            self._stimulus_trial = None
+            self._stimulus_windows = []
+        sid = self.experiment.session_id
+        if not sid:
+            return
+        protocol = self.experiment.protocol.name if self.experiment.protocol else None
+        doc = save_summary(sid, protocol, status, trials)
+        self.last_experiment_summary = doc
+        if self.recording.active and self.recording.metadata is not None:
+            self.recording.metadata.extra["experiment_summary"] = doc["summary"]
+        log.info("Experiment %s %s: %d trials summarised", sid, status, len(trials))
+
+    def get_experiment_summary(self) -> Dict:
+        """Live summary while running, else the last finished experiment."""
+        if self.experiment.active:
+            with self._trial_lock:
+                trials = list(self._trial_results)
+            return {
+                "session_id": self.experiment.session_id,
+                "protocol": self.experiment.protocol.name if self.experiment.protocol else None,
+                "status": "running",
+                "summary": summarize_trials(trials),
+                "trials": trials,
+            }
+        return self.last_experiment_summary or {"status": "none", "summary": summarize_trials([]), "trials": []}
 
     def _disconnect_source(self) -> None:
         self._stop.set()
@@ -155,7 +305,7 @@ class NeuroRuntime:
             try:
                 self.source.stop()
             except Exception:
-                pass
+                log.warning("Error while stopping signal source", exc_info=True)
         self.source = None
         self.playback = None
         self.playback_mode = False
@@ -164,14 +314,48 @@ class NeuroRuntime:
             self._cached_waveform = {}
             self.latest_payload = {}
         self._bands_ema = {}
+        self._last_display_bands = {}
         self._stop.clear()
         self._stable_lead_status = "waiting"
         self._lead_candidate = "waiting"
         self._lead_candidate_since = 0.0
 
     def disconnect(self) -> None:
+        self.stop_experiment()
         self._disconnect_source()
         self.stop_compare_playback()
+
+    def shutdown(self) -> None:
+        """Stop every worker thread and flush an open recording (app shutdown)."""
+        log.info("Runtime shutting down")
+        for step, fn in (
+            ("experiment", self.stop_experiment),
+            ("source", self._disconnect_source),
+            ("compare", self.stop_compare_playback),
+        ):
+            try:
+                fn()
+            except Exception:
+                log.exception("Shutdown step %s failed", step)
+        if self.recording.active:
+            try:
+                meta = self.recording.stop()
+                log.info("Flushed open recording %s on shutdown", meta.session_id if meta else "?")
+            except Exception:
+                log.exception("Could not flush recording on shutdown")
+
+    def health(self) -> Dict:
+        analysis_alive = bool(self._analysis_thread and self._analysis_thread.is_alive())
+        src = self.source
+        return {
+            "uptime_s": round(time.time() - self.started_at, 1),
+            "source": type(src).__name__ if src else None,
+            "source_connected": bool(src and src.connected),
+            "analysis_thread_alive": analysis_alive,
+            "recording": self.recording.active,
+            "experiment_active": self.experiment.active,
+            "model_loaded": self.inference.model is not None,
+        }
 
     def _analysis_window_seconds(self) -> float:
         return max(config.window_seconds, config.band_analysis_seconds)
@@ -199,10 +383,33 @@ class NeuroRuntime:
     def _finalize_analysis_payload(self, payload: Dict) -> Dict:
         payload = dict(payload)
         payload.pop("waveform", None)
-        if payload.get("bands_reliable") and payload.get("bands"):
+        reliable = bool(payload.get("bands_reliable") and payload.get("bands"))
+        if reliable:
             payload["bands"] = self._smooth_bands(payload["bands"])
+            self._last_display_bands = payload["bands"]
+            status = "live"
+        elif self._last_display_bands:
+            # Keep the last good values on screen, but say they are not current.
+            payload["bands"] = dict(self._last_display_bands)
+            status = "held"
+        else:
+            status = "warming_up"
+        if self._firmware_fallback():
+            # ESP32 couldn't find the ADS1015 and streams a built-in 10 Hz test sine:
+            # bands would read "100 % alpha", which is not brain data.
+            status = "fallback"
+        payload["bands_status"] = status
         payload.pop("bands_reliable", None)
         return payload
+
+    def _firmware_fallback(self) -> bool:
+        stats = getattr(self.source, "stats", None)
+        return bool(
+            not self.demo_mode
+            and not self.playback_mode
+            and stats is not None
+            and getattr(stats, "fallback_mode", False)
+        )
 
     def _prime_analysis_from_buffer(self) -> None:
         seconds = self._analysis_window_seconds()
@@ -213,7 +420,7 @@ class NeuroRuntime:
         eff = self.buffer.effective_rate_hz() or config.sampling_rate
         if self.playback_mode and self.playback:
             eff = float(self.playback._rate)
-        artifact = detect_artifacts(x, lead_off=lead_off)
+        artifact = detect_artifacts(x, lead_off=lead_off, fs=eff)
         ts = int(time.time() * 1_000_000)
         payload = self._finalize_analysis_payload(
             self.inference.predict_window(x, ts, artifact, lead_off, eff)
@@ -244,17 +451,16 @@ class NeuroRuntime:
                 seconds = self._analysis_window_seconds()
                 x = self.buffer.get_voltage_array(seconds)
                 lead_off = self._effective_lead_off()
-                eff = self.buffer.effective_rate_hz()
-                if self.playback_mode and eff <= 0:
-                    eff = config.sampling_rate
+                eff = self.buffer.effective_rate_hz() or config.sampling_rate
                 if self.playback_mode and self.playback:
-                    eff = float(self.playback._rate)
-                artifact = detect_artifacts(x, lead_off=lead_off)
+                    eff = float(self.playback._rate) or config.sampling_rate
+                artifact = detect_artifacts(x, lead_off=lead_off, fs=eff)
                 ts = int(time.time() * 1_000_000)
                 payload = self._finalize_analysis_payload(
                     self.inference.predict_window(x, ts, artifact, lead_off, eff)
                 )
                 if x.size > 0:
+                    self._collect_stimulus_window(payload)
                     wf_voltages = self.buffer.get_voltage_array(config.ui_waveform_seconds)
                     wf = build_display_waveform(
                         wf_voltages,
@@ -269,8 +475,11 @@ class NeuroRuntime:
                     with self._lock:
                         self.latest_payload = payload
             except Exception:
-                pass
-            time.sleep(interval)
+                now = time.time()
+                if now - self._last_analysis_error_log > 10.0:
+                    self._last_analysis_error_log = now
+                    log.warning("analysis loop iteration failed", exc_info=True)
+            self._stop.wait(interval)
 
     def _effective_lead_off(self) -> bool:
         if not self.buffer.has_samples():
@@ -310,7 +519,7 @@ class NeuroRuntime:
 
     def _buzzer_state(self, hw: bool, lead: str) -> tuple[bool, Optional[str]]:
         now = time.time()
-        if hw and now < self._cue_buzzer_until:
+        if now < self._cue_buzzer_until:
             return True, "label_cue"
         if hw and lead == "disconnected":
             return True, "lead"
@@ -352,6 +561,7 @@ class NeuroRuntime:
             "lead_status": lead,
             "buzzer_active": buzzer_active,
             "buzzer_reason": buzzer_reason,
+            "buzzer_cue_count": self._cue_count,
             "led_active": lead == "connected" and hw,
             "demo_mode": self.demo_mode,
             "simulation_mode": self.demo_mode or self.playback_mode,
@@ -386,8 +596,12 @@ class NeuroRuntime:
     def on_sample_for_recording(self, sample) -> None:
         if not self.recording.active:
             return
-        if self.recording_label:
-            sample = replace(sample, stimulus_label=self.recording_label)
+        if self.recording_label or self._experiment_trial_id:
+            sample = replace(
+                sample,
+                stimulus_label=self.recording_label or sample.stimulus_label,
+                trial_id=self._experiment_trial_id or sample.trial_id,
+            )
         self.recording.write_sample(sample)
 
 

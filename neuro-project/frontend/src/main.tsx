@@ -1,7 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, NavLink, Route, Routes, Link } from "react-router-dom";
+import { BrowserRouter, NavLink, Route, Routes, Link, useLocation } from "react-router-dom";
 import { LiveStreamProvider } from "./hooks/useLiveStream";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ConnectionBanner } from "./components/ConnectionBanner";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ComparePage } from "./pages/ComparePage";
 import { DatasetPage, ResearchPage } from "./pages/ExtraPages";
@@ -9,9 +11,13 @@ import { ModelPage } from "./pages/ModelPage";
 import "./styles.css";
 
 function App() {
+  const location = useLocation();
   return (
     <>
-      <nav className="nav">
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
+      <nav className="nav" aria-label="Main">
         <Link to="/" className="nav-brand">
           Neuro
         </Link>
@@ -31,14 +37,31 @@ function App() {
           Research
         </NavLink>
       </nav>
-      <Routes>
-        <Route path="/" element={<DashboardPage />} />
-        <Route path="/compare" element={<ComparePage />} />
-        <Route path="/dataset" element={<DatasetPage />} />
-        <Route path="/model" element={<ModelPage />} />
-        <Route path="/research" element={<ResearchPage />} />
-      </Routes>
+      <ConnectionBanner />
+      <div id="main-content" tabIndex={-1}>
+        <ErrorBoundary resetKey={location.pathname}>
+          <Routes>
+            <Route path="/" element={<DashboardPage />} />
+            <Route path="/compare" element={<ComparePage />} />
+            <Route path="/dataset" element={<DatasetPage />} />
+            <Route path="/model" element={<ModelPage />} />
+            <Route path="/research" element={<ResearchPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </ErrorBoundary>
+      </div>
     </>
+  );
+}
+
+function NotFoundPage() {
+  return (
+    <div className="page">
+      <h1>Page not found</h1>
+      <p className="muted">
+        <Link to="/">Back to the dashboard</Link>
+      </p>
+    </div>
   );
 }
 

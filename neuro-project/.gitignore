@@ -8,3 +8,7 @@ data/models/*.joblib
 frontend/node_modules/
 frontend/dist/
 .env
+data/experiments/*.json
+data/processed/*.csv
+data/settings.json
+data/settings.tmp

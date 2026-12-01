@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { LivePayload } from "../types";
+import type { LivePayload, SystemStatus } from "../types";
 import { apiPost, useLiveStream } from "../hooks/useLiveStream";
 import { PlaybackBanner } from "../components/PlaybackBanner";
 import { useDashboardPrefs } from "../hooks/useDashboardPrefs";
@@ -11,9 +11,10 @@ import { ToastStack, type ToastItem } from "../components/Toast";
 import { AiPanel, ArtifactPanel, BandCards, StatusPanel } from "../components/Panels";
 import { BuzzerPanel } from "../components/BuzzerPanel";
 import { LiveBiosignalChart, SerialPlotterPanel, SpectrumChart } from "../components/Charts";
+import { ExperimentResults } from "../components/ExperimentResults";
 
 export function DashboardPage() {
-  const { status, data, wsConnected, hasSignal, backendOnline, checkBackend, apiBase } = useLiveStream();
+  const { status, data, wsConnected, hasSignal, backendOnline } = useLiveStream();
   const { prefs, setPrefs, toggleSection, resetSections } = useDashboardPrefs();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [autoStarted, setAutoStarted] = useState(false);
@@ -87,6 +88,7 @@ export function DashboardPage() {
             className="btn ghost"
             onClick={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })}
             title="Toggle settings sidebar"
+            aria-expanded={prefs.sidebarOpen}
           >
             {prefs.sidebarOpen ? "Hide settings" : "Show settings"}
           </button>
@@ -102,19 +104,6 @@ export function DashboardPage() {
         </div>
       )}
 
-      {backendOnline === false && (
-        <div className="backend-offline-banner">
-          <strong>Backend offline</strong> — start the server, then refresh this page:
-          <code>cd neuro-project && npm start</code>
-          <button type="button" className="btn secondary" onClick={() => checkBackend()}>
-            Retry connection
-          </button>
-          <small className="hint">
-            Open dashboard at <strong>http://localhost:5173</strong> (not the 8000 URL). API: {apiBase}
-          </small>
-        </div>
-      )}
-
       <div className={`dash-layout ${prefs.sidebarOpen ? "" : "sidebar-hidden"}`}>
         <DashboardSidebar
           prefs={prefs}
@@ -127,7 +116,7 @@ export function DashboardPage() {
           onMessage={pushToast}
         />
 
-        <main className="dash-main">
+        <section className="dash-main" aria-label="Live data">
           <TestingGuide />
 
           {prefs.sections.status && (
@@ -178,11 +167,11 @@ export function DashboardPage() {
           )}
 
           {prefs.sections.experiment && (
-            <CollapsibleSection title="Experiment" subtitle="Guided eyes open / closed protocol" defaultOpen={false}>
+            <CollapsibleSection title="Experiment" subtitle="Guided trials: eyes open / closed, blink, rest" defaultOpen={false}>
               <ExperimentPanel status={status} />
             </CollapsibleSection>
           )}
-        </main>
+        </section>
       </div>
 
       <footer className="dash-footer">
@@ -192,25 +181,70 @@ export function DashboardPage() {
   );
 }
 
-function ExperimentPanel({ status }: { status: Record<string, unknown> | null }) {
-  const exp = (status?.experiment as Record<string, unknown>) ?? {};
-  const cur = exp.current as Record<string, unknown> | null;
-  const active = Boolean(exp.protocol);
+const PROTOCOL_NAMES: Record<string, string> = {
+  eyes_open_vs_closed: "Eyes open / closed",
+  blink_response: "Blink",
+  all_states: "All states (open, closed, blink, rest)",
+};
 
+const PHASE_LABEL: Record<string, string> = {
+  baseline: "Baseline",
+  stimulus: "Task",
+  recovery: "Recovery",
+};
+
+function ExperimentPanel({ status }: { status: SystemStatus | null }) {
+  const exp = status?.experiment;
   return (
-    <div className="experiment-panel">
-      {!active ? (
-        <p className="muted">No experiment running. Start one from the sidebar under Actions.</p>
-      ) : (
-        <>
-          <div className="experiment-instruction">{cur ? String(cur.instruction) : "Follow the protocol…"}</div>
-          <div className="experiment-meta">
-            <span>Protocol: {String(exp.protocol)}</span>
-            <span>Trial {cur ? `${cur.trial_number} / ${cur.total_trials}` : "—"}</span>
-            <span>{cur ? `${Number(cur.remaining_seconds).toFixed(0)}s left` : ""}</span>
-          </div>
-        </>
-      )}
+    <>
+      <ExperimentLive status={status} />
+      <ExperimentResults active={Boolean(exp?.active)} trialsCompleted={exp?.trials_completed ?? 0} />
+    </>
+  );
+}
+
+function ExperimentLive({ status }: { status: SystemStatus | null }) {
+  const exp = status?.experiment;
+  const cur = exp?.current ?? null;
+
+  if (!exp?.active) {
+    const done = exp?.protocol && (exp.trials_completed ?? 0) > 0;
+    return (
+      <div className="experiment-panel">
+        {done ? (
+          <p className="muted">
+            Last run: {PROTOCOL_NAMES[exp.protocol ?? ""] ?? exp.protocol} — {exp.trials_completed} trials completed and
+            saved with labels.
+          </p>
+        ) : (
+          <p className="muted">No experiment running. Start one from the sidebar under Recording &amp; labels.</p>
+        )}
+      </div>
+    );
+  }
+
+  const pct = cur ? Math.round(((cur.trial_number - 1) / Math.max(1, cur.total_trials)) * 100) : 0;
+  return (
+    <div className={`experiment-panel phase-${cur?.phase ?? "idle"}`} aria-live="polite">
+      <div className="experiment-phase">{cur ? PHASE_LABEL[cur.phase] ?? cur.phase : "Starting…"}</div>
+      <div className="experiment-instruction">{cur ? cur.instruction : "Follow the protocol…"}</div>
+      <div className="experiment-countdown">{cur ? `${Math.ceil(cur.remaining_seconds)}s` : ""}</div>
+      <div
+        className="experiment-progress"
+        role="progressbar"
+        aria-label="Experiment progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <div className="experiment-meta">
+        <span>{PROTOCOL_NAMES[exp.protocol ?? ""] ?? exp.protocol}</span>
+        <span>Trial {cur ? `${cur.trial_number} / ${cur.total_trials}` : "—"}</span>
+        <span>Label: {status?.recording_label || "—"}</span>
+      </div>
+      <p className="hint">Beeps: 1 = start the task · 2 = stop &amp; relax · 3 = experiment finished.</p>
     </div>
   );
 }

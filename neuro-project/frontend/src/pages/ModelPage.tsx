@@ -10,7 +10,8 @@ import {
   type SessionMeta,
 } from "../lib/sessions";
 import { buildLabelPayload, SessionTrainTable, type SessionTrainRow } from "../components/SessionTrainTable";
-import type { ModelMetadata, ModelMetrics, ModelsResponse } from "../types/model";
+import type { HistoryEntry, ModelMetadata, ModelMetrics, ModelsResponse } from "../types/model";
+import { describeResult, trainInBackground, type TrainStatus } from "../lib/training";
 
 const CLASS_LABELS = ["", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"];
 
@@ -92,8 +93,8 @@ function ModelComparison({ allModels }: { allModels: Record<string, ModelMetrics
             <tr>
               <th>Model</th>
               <th>Balanced acc (CV)</th>
-              <th>Train accuracy</th>
-              <th>F1 macro</th>
+              <th>Accuracy (CV)</th>
+              <th>F1 macro (CV)</th>
             </tr>
           </thead>
           <tbody>
@@ -104,8 +105,8 @@ function ModelComparison({ allModels }: { allModels: Record<string, ModelMetrics
                   {name === best && <span className="badge-best">Selected</span>}
                 </td>
                 <td>{fmtPct(m.balanced_accuracy_cv)}</td>
-                <td>{fmtPct(m.accuracy_train)}</td>
-                <td>{fmtPct(m.f1_macro_train)}</td>
+                <td>{fmtPct(m.accuracy_cv ?? m.accuracy_train)}</td>
+                <td>{fmtPct(m.f1_macro_cv ?? m.f1_macro_train)}</td>
               </tr>
             ))}
           </tbody>
@@ -127,11 +128,16 @@ export function ModelPage() {
   const [loading, setLoading] = useState(true);
   const [training, setTraining] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "ok" | "err" | "info" } | null>(null);
+  const [progress, setProgress] = useState<TrainStatus | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     let modelErr: string | null = null;
     try {
+      apiGet("/models/history")
+        .then((h) => setHistory(((h as { history?: HistoryEntry[] }).history ?? []).slice(-20)))
+        .catch(() => setHistory([]));
       const models = (await apiGet("/models")) as ModelsResponse;
       setData(models);
     } catch (e) {
@@ -201,21 +207,14 @@ export function ModelPage() {
       const extra: Record<string, string> = {};
       if (focusedId && fallbackLabel) extra[focusedId] = fallbackLabel;
       const labels = buildLabelPayload(ids, trainLabels, extra);
-      const res = (await apiPost(
-        "/models/train",
-        { session_ids: ids, labels, allow_synthetic: false },
-        120000
-      )) as { metadata?: { data_source?: string; session_ids?: string[] } };
+      const res = await trainInBackground({ session_ids: ids, labels, allow_synthetic: false }, setProgress);
       await load();
-      const src = res.metadata?.data_source ?? "recordings";
-      setMessage({
-        text: `Trained on ${ids.length} recording(s) (${src}).`,
-        type: "ok",
-      });
+      setMessage({ text: `${describeResult(res)} — trained on ${ids.length} recording(s).`, type: "ok" });
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : "Training failed", type: "err" });
     } finally {
       setTraining(false);
+      setProgress(null);
     }
   }
 
@@ -253,6 +252,16 @@ export function ModelPage() {
         />
       </header>
 
+      {training && progress && (
+        <div className="card train-progress" role="status">
+          <div className="train-progress-text">
+            {progress.message || "Training"}… {Math.round((progress.progress ?? 0) * 100)}%
+          </div>
+          <div className="experiment-progress">
+            <span style={{ width: `${Math.round((progress.progress ?? 0) * 100)}%` }} />
+          </div>
+        </div>
+      )}
       {message && (
         <div className={`banner banner-${message.type}`} role="status">
           {message.text}
@@ -324,10 +333,12 @@ export function ModelPage() {
             {metrics?.confusion_matrix && classes.length > 0 && (
               <div className="card">
                 <h3 className="card-title">Confusion matrix</h3>
-                <ConfusionMatrix matrix={metrics.confusion_matrix} labels={classes} />
+                <p className="hint">Rows = true state, columns = prediction, counted on held-out data.</p>
+                <ConfusionMatrix matrix={metrics.confusion_matrix} labels={metrics.confusion_labels ?? classes} />
               </div>
             )}
             {meta.all_models && <ModelComparison allModels={meta.all_models} />}
+            {history.length > 1 && <TrainingHistory history={history} />}
           </div>
           <aside className="model-aside">
             <div className="card">
@@ -590,14 +601,67 @@ function TrainedModelHero({
         </div>
       </div>
       <div className="metric-grid">
-        <MetricTile label="Balanced accuracy (CV)" value={fmtPct(metrics?.balanced_accuracy_cv)} sub="Primary selection metric" />
-        <MetricTile label="Train accuracy" value={fmtPct(metrics?.accuracy_train)} />
-        <MetricTile label="F1 macro (train)" value={fmtPct(metrics?.f1_macro_train)} />
-        <MetricTile label="Window" value={`${meta.window_duration}s`} sub={`${meta.sampling_frequency} Hz`} />
+        <MetricTile
+          label="Balanced accuracy"
+          value={fmtPct(metrics?.balanced_accuracy_cv)}
+          sub={
+            meta.cv_strategy === "window_holdout"
+              ? "Window-level CV — optimistic; record more trials"
+              : `On held-out trials${deltaText(metrics?.balanced_accuracy_cv, meta.previous_balanced_accuracy_cv)}`
+          }
+        />
+        <MetricTile label="F1 macro (CV)" value={fmtPct(metrics?.f1_macro_cv ?? metrics?.f1_macro_train)} />
+        <MetricTile
+          label="Training data"
+          value={meta.n_windows !== undefined ? `${meta.n_windows} windows` : "—"}
+          sub={meta.n_groups !== undefined ? `${meta.n_groups} trials/segments` : undefined}
+        />
+        <MetricTile
+          label="Window"
+          value={`${meta.window_duration}s`}
+          sub={meta.training_seconds !== undefined ? `trained in ${meta.training_seconds}s` : `${meta.sampling_frequency} Hz`}
+        />
       </div>
+      {meta.class_counts && (
+        <p className="hint">
+          Windows per state:{" "}
+          {Object.entries(meta.class_counts)
+            .map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`)
+            .join(" · ")}
+        </p>
+      )}
       <p className="hint">
         Live guesses: <Link to="/">Dashboard</Link> → AI classifier panel.
       </p>
+    </div>
+  );
+}
+
+function deltaText(now?: number, prev?: number | null) {
+  if (now === undefined || prev === undefined || prev === null) return "";
+  const d = (now - prev) * 100;
+  return ` · ${d >= 0 ? "+" : ""}${d.toFixed(1)} pts vs previous`;
+}
+
+function TrainingHistory({ history }: { history: HistoryEntry[] }) {
+  return (
+    <div className="card">
+      <h3 className="card-title">Training history</h3>
+      <p className="hint">
+        Balanced accuracy on held-out trials after each run — more labeled trials should push it up. Grey = synthetic data.
+      </p>
+      <div className="history-bars">
+        {history.map((h, i) => (
+          <div
+            key={`${h.training_date}-${i}`}
+            className={`history-bar ${h.data_source === "synthetic" ? "synthetic" : ""}`}
+            title={`${fmtDate(h.training_date)} · ${modelLabel(h.model_type)} · ${h.n_windows} windows · ${h.data_source}`}
+          >
+            <span style={{ height: `${Math.max(4, Math.round(h.balanced_accuracy_cv * 100))}%` }} />
+            <em>{Math.round(h.balanced_accuracy_cv * 100)}</em>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

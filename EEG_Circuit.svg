@@ -235,7 +235,7 @@
 <polyline fill="none" stroke="black" points="1247,-41.73 1247,-77.73 "/>
 <text text-anchor="middle" x="1311" y="-56.93" font-family="Arial" font-size="11.00">Positive to rated supply</text>
 <polyline fill="none" stroke="black" points="1375,-41.73 1375,-77.73 "/>
-<text text-anchor="middle" x="1474.5" y="-56.93" font-family="Arial" font-size="11.00">Diode across if inductive: cathode to +</text>
+<text text-anchor="middle" x="1474.5" y="-56.93" font-family="Arial" font-size="11.00">Active type: no flyback diode</text>
 </g>
 <!-- q&#45;&gt;buzz -->
 <g id="edge17" class="edge">

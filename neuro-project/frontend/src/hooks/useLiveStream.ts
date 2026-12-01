@@ -2,12 +2,24 @@ export { LiveStreamProvider, useLiveStream } from "./LiveStreamProvider";
 
 import { API_BASE, apiUrl, fetchErrorMessage } from "./apiClient";
 
-export async function apiPost(path: string, body?: unknown, timeoutMs = 30000) {
+export function apiPost(path: string, body?: unknown, timeoutMs = 30000) {
+  return apiSend("POST", path, body, timeoutMs);
+}
+
+export function apiPatch(path: string, body?: unknown) {
+  return apiSend("PATCH", path, body);
+}
+
+export function apiPut(path: string, body?: unknown) {
+  return apiSend("PUT", path, body);
+}
+
+async function apiSend(method: "POST" | "PATCH" | "PUT", path: string, body?: unknown, timeoutMs = 30000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(apiUrl(path.startsWith("/") ? path : `/${path}`), {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,

@@ -1,8 +1,12 @@
-"""Run API server with WebSocket settings tuned for the Vite dev proxy."""
+"""Production entrypoint: ``python -m backend.run_uvicorn`` (from neuro-project/).
+
+Serves the REST API, the ``/ws/live`` stream and — when ``frontend/dist`` exists —
+the dashboard, all on one port. Configure with NEURO_* environment variables
+(see README "Configuration").
+"""
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -13,16 +17,21 @@ if str(ROOT) not in sys.path:
 
 import uvicorn  # noqa: E402
 
+from backend.app.config import settings  # noqa: E402
+
 
 def main() -> None:
-    port = int(os.environ.get("NEURO_API_PORT", "8000"))
     uvicorn.run(
         "backend.app.main:app",
-        host="127.0.0.1",
-        port=port,
-        log_level=os.environ.get("NEURO_LOG_LEVEL", "info"),
+        host=settings.host,
+        port=settings.port,
+        log_level=settings.log_level,
+        # The dashboard socket is long-lived and pushes every ~125 ms; protocol
+        # pings only add spurious disconnects behind the Vite proxy.
         ws_ping_interval=None,
         ws_ping_timeout=None,
+        timeout_graceful_shutdown=5,
+        proxy_headers=False,
     )
 
 

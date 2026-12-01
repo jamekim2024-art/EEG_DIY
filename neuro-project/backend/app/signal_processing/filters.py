@@ -43,17 +43,18 @@ def filter_zero_phase(x: np.ndarray, sos: np.ndarray | None = None) -> np.ndarra
     return signal.sosfiltfilt(sos, x)
 
 
-def preprocess_signal(x: np.ndarray, realtime: bool = True) -> np.ndarray:
+def preprocess_signal(x: np.ndarray, realtime: bool = True, fs: float | None = None) -> np.ndarray:
     if x.size == 0:
         return x
     from backend.app.signal_processing.band_settings import merged_passband_hz
 
+    fs = fs or config.sampling_rate
     y = x - np.mean(x)
     lo, hi = merged_passband_hz()
-    sos = design_bandpass_sos(low_hz=lo, high_hz=hi)
+    sos = design_bandpass_sos(low_hz=lo, high_hz=hi, fs=fs)
     if config.use_notch:
         # Apply notch then bandpass for realtime; offline could chain
-        notch = design_notch_sos()
+        notch = design_notch_sos(fs=fs)
         if realtime:
             y = signal.sosfilt(notch, y)
             y = signal.sosfilt(sos, y)

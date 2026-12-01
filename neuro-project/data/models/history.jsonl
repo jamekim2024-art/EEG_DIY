@@ -1,0 +1,1 @@
+{"training_date": "2026-12-01T20:34:37.378863+00:00", "model_type": "svm_rbf", "data_source": "synthetic", "balanced_accuracy_cv": 0.9950980392156863, "n_windows": 408, "n_groups": 24, "classes": ["BLINK", "EYES_CLOSED", "EYES_OPEN", "REST"], "cv_strategy": "trial_holdout", "training_seconds": 11.07}

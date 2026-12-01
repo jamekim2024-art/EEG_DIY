@@ -4,11 +4,12 @@ export type LivePayload = {
   compare?: LivePayload & { participant?: string; session_id?: string };
   playback?: LivePayload & { participant?: string; session_id?: string };
   bands?: Record<string, { absolute: number; relative: number }>;
+  bands_status?: "live" | "held" | "warming_up" | "fallback";
   baselineChange?: Record<string, number>;
   prediction?: string;
   confidence?: number;
   probabilities?: Record<string, number>;
-  artifact?: { detected: boolean; type: string };
+  artifact?: { detected: boolean; type: string; blink_count?: number };
   signalQuality?: number;
   psd?: { freqs: number[]; values: number[] };
   waveform?: {
@@ -30,6 +31,7 @@ export type SystemStatus = {
   lead_status: string;
   buzzer_active?: boolean;
   buzzer_reason?: "lead" | "label_cue" | null;
+  buzzer_cue_count?: number;
   led_active?: boolean;
   demo_mode: boolean;
   simulation_mode: boolean;
@@ -41,4 +43,51 @@ export type SystemStatus = {
   recording_label?: string;
   enabled_bands?: string[];
   compare_playback_active?: boolean;
+  experiment?: ExperimentState;
+};
+
+export type ExperimentTrial = {
+  trial_id: string;
+  condition: string;
+  phase: "baseline" | "stimulus" | "recovery";
+  trial_number: number;
+  total_trials: number;
+  remaining_seconds: number;
+  instruction: string;
+};
+
+export type ExperimentState = {
+  active: boolean;
+  session_id?: string | null;
+  protocol?: string | null;
+  current?: ExperimentTrial | null;
+  trials_completed?: number;
+};
+
+export type ConditionSummary = {
+  trials: number;
+  mean_relative_bands: Record<string, number | null>;
+  prediction_accuracy: number | null;
+  mean_artifact_fraction: number | null;
+};
+
+export type ExperimentSummaryDoc = {
+  session_id?: string | null;
+  protocol?: string | null;
+  status: "running" | "done" | "stopped" | "none";
+  saved_at?: string;
+  summary: {
+    total_trials: number;
+    overall_prediction_accuracy: number | null;
+    conditions: Record<string, ConditionSummary>;
+  };
+  trials: Array<{ trial_id: string; trial_number: number; condition: string; prediction: string | null }>;
+};
+
+export type AppSettings = {
+  enabled_bands: string[];
+  participant_alias: string;
+  serial_port: string | null;
+  demo_mode: string;
+  default_protocol: string;
 };

@@ -31,15 +31,27 @@ function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props)
 
   const yDomain = useMemo(() => {
     if (points.length < 4) return undefined;
-    const ys = points.map((p) => p.v).sort((a, b) => a - b);
-    const lo = ys[Math.floor(ys.length * 0.02)] ?? ys[0];
-    const hi = ys[Math.floor(ys.length * 0.98)] ?? ys[ys.length - 1];
+    // Full min/max (not percentiles): blinks are short and would be clipped off-screen.
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of points) {
+      if (p.v < lo) lo = p.v;
+      if (p.v > hi) hi = p.v;
+    }
     const span = Math.max(hi - lo, 1);
     const pad = span * 0.12;
     return [lo - pad, hi + pad] as [number, number];
   }, [points]);
 
   const unitLabel = waveform?.units ?? "µV";
+
+  const formatY = (v: number) => {
+    const a = Math.abs(v);
+    if (a >= 100) return v.toFixed(0);
+    if (a >= 10) return v.toFixed(1);
+    if (a >= 1) return v.toFixed(2);
+    return v.toFixed(3);
+  };
 
   if (!points.length) {
     return (
@@ -81,11 +93,11 @@ function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props)
             stroke="#64748b"
             tick={{ fill: "#94a3b8", fontSize: 12 }}
             width={56}
-            tickFormatter={(v) => Number(v).toFixed(0)}
+            tickFormatter={(v) => formatY(Number(v))}
           />
           <Tooltip
             contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 8 }}
-            formatter={(v: number) => [`${v.toFixed(1)} ${unitLabel}`, mode]}
+            formatter={(v: number) => [`${formatY(v)} ${unitLabel}`, mode]}
             labelFormatter={(l) => `${Number(l).toFixed(2)} s`}
           />
           <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 4" />
@@ -113,10 +125,12 @@ export function SerialPlotterPanel({ data, height = 200 }: { data: LivePayload; 
     const n = Math.min(raw.length, filt.length, 800);
     if (!n) return [];
     const off = Math.max(0, raw.length - n);
+    const unit = data.waveform?.units ?? "µV";
     return Array.from({ length: n }, (_, i) => ({
       i,
-      voltage: filt[off + i] ?? raw[off + i],
-      rawScaled: (raw[off + i] ?? 0) / 2048,
+      filteredUv: filt[off + i] ?? raw[off + i],
+      rawUv: raw[off + i] ?? 0,
+      unit,
     }));
   }, [data]);
 
@@ -130,16 +144,12 @@ export function SerialPlotterPanel({ data, height = 200 }: { data: LivePayload; 
           <YAxis stroke="#64748b" tick={{ fill: "#94a3b8", fontSize: 11 }} width={40} />
           <Tooltip contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 8 }} />
           <Legend wrapperStyle={{ color: "#94a3b8" }} />
-          <Line name="Voltage" type="monotone" dataKey="voltage" stroke="#22c55e" dot={false} strokeWidth={1.5} isAnimationActive={false} />
-          <Line name="Raw ÷ 2048" type="monotone" dataKey="rawScaled" stroke="#f59e0b" dot={false} strokeWidth={1} isAnimationActive={false} />
+          <Line name="Filtered" type="monotone" dataKey="filteredUv" stroke="#22c55e" dot={false} strokeWidth={1.5} isAnimationActive={false} />
+          <Line name="Raw (AC)" type="monotone" dataKey="rawUv" stroke="#f59e0b" dot={false} strokeWidth={1} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
   );
-}
-
-export function WaveformChart({ data, mode, height }: Props) {
-  return <LiveBiosignalChart data={data} mode={mode} height={height} />;
 }
 
 export function SpectrumChart({ data, height = 220 }: { data: LivePayload; height?: number }) {

@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Dict, List
 
 from backend.app.config import RAW_DIR
+from backend.app.logging_setup import get_logger
+
+log = get_logger(__name__)
 from backend.app.ml.schemas import CLASS_LABELS
 
 
@@ -23,7 +26,7 @@ def summarize_session_labels(session_id: str) -> Dict[str, int]:
                 if lb in counts:
                     counts[lb] += 1
     except (OSError, csv.Error, ValueError, KeyError):
-        pass
+        log.warning("Could not count labels in %s", path.name, exc_info=True)
     return counts
 
 

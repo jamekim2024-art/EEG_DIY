@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { API_BASE } from "../hooks/apiClient";
 import { buildLabelPayload, SessionTrainTable, type SessionTrainRow } from "../components/SessionTrainTable";
+import { SessionManager } from "../components/SessionManager";
 import { apiGet, apiPost } from "../hooks/useLiveStream";
 
 export function DatasetPage() {
@@ -9,24 +9,38 @@ export function DatasetPage() {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [training, setTraining] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; type: "ok" | "err" | "info" } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const reload = () =>
-    apiGet("/sessions/training")
-      .then((rows) => {
-        const list = rows as SessionTrainRow[];
-        setSessions(list);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      let list: SessionTrainRow[];
+      try {
+        list = (await apiGet("/sessions/training")) as SessionTrainRow[];
+      } catch {
+        list = (await apiGet("/sessions")) as SessionTrainRow[];
+      }
+      setSessions(list);
+      setSelected((prev) => {
         const sel: Record<string, boolean> = {};
         list.forEach((s) => {
-          sel[s.session_id] = true;
+          sel[s.session_id] = prev[s.session_id] ?? true;
         });
-        setSelected(sel);
-      })
-      .catch(() => apiGet("/sessions").then((s) => setSessions(s as SessionTrainRow[])));
+        return sel;
+      });
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Could not load sessions");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     reload();
-  }, []);
+  }, [reload]);
 
   const toggleAll = (on: boolean) => {
     const next: Record<string, boolean> = {};
@@ -40,7 +54,7 @@ export function DatasetPage() {
 
   async function trainSelected() {
     if (!ids.length) {
-      setMsg("Select at least one session.");
+      setMsg({ text: "Select at least one session.", type: "info" });
       return;
     }
     setTraining(true);
@@ -51,9 +65,9 @@ export function DatasetPage() {
         { session_ids: ids, labels: buildLabelPayload(ids, labels), allow_synthetic: false },
         120000
       )) as { metadata?: { data_source?: string } };
-      setMsg(`Training complete (source: ${res.metadata?.data_source ?? "unknown"})`);
+      setMsg({ text: `Training complete (source: ${res.metadata?.data_source ?? "unknown"})`, type: "ok" });
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Training failed");
+      setMsg({ text: e instanceof Error ? e.message : "Training failed", type: "err" });
     } finally {
       setTraining(false);
     }
@@ -65,27 +79,63 @@ export function DatasetPage() {
       <p>
         Sessions on this PC: <code>neuro-project/data/raw/</code>
       </p>
-      <p className="muted">Select sessions, set fallback labels if needed, then train. Same table as the Model page.</p>
+      <p className="muted">Select sessions, set fallback labels if needed, then train or export them.</p>
 
-      {msg && <div className="banner banner-info">{msg}</div>}
+      {msg && (
+        <div className={`banner ${msg.type === "err" ? "banner-err" : "banner-info"}`} role={msg.type === "err" ? "alert" : "status"}>
+          {msg.text}
+          <button type="button" aria-label="Dismiss message" onClick={() => setMsg(null)}>
+            ×
+          </button>
+        </div>
+      )}
 
-      <div className="card">
-        <SessionTrainTable
-          sessions={sessions}
-          selected={selected}
-          labels={labels}
-          training={training}
-          onToggle={(id, on) => setSelected((p) => ({ ...p, [id]: on }))}
-          onSelectAll={toggleAll}
-          onLabel={(id, lb) => setLabels((p) => ({ ...p, [id]: lb }))}
-          onTrain={trainSelected}
-        />
-      </div>
+      {loading && !sessions.length ? (
+        <p className="muted" aria-busy="true">
+          Loading sessions…
+        </p>
+      ) : loadError ? (
+        <div className="banner banner-err" role="alert">
+          {loadError}{" "}
+          <button type="button" className="btn secondary" onClick={() => reload()}>
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
+          <section className="card" aria-labelledby="train-heading">
+            <h2 id="train-heading" className="card-title">
+              Train on recordings
+            </h2>
+            <SessionTrainTable
+              sessions={sessions}
+              selected={selected}
+              labels={labels}
+              training={training}
+              onToggle={(id, on) => setSelected((p) => ({ ...p, [id]: on }))}
+              onSelectAll={toggleAll}
+              onLabel={(id, lb) => setLabels((p) => ({ ...p, [id]: lb }))}
+              onTrain={trainSelected}
+            />
+          </section>
+
+          <section className="card" aria-labelledby="manage-heading">
+            <h2 id="manage-heading" className="card-title">
+              Manage sessions
+            </h2>
+            <SessionManager
+              sessions={sessions}
+              selectedIds={ids}
+              onChanged={reload}
+              onMessage={(text, type) => setMsg({ text, type })}
+            />
+          </section>
+        </>
+      )}
 
       <Link to="/model" className="btn ghost">
         Model metrics
       </Link>
-      <p className="hint">API: {API_BASE}</p>
     </div>
   );
 }

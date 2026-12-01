@@ -91,7 +91,7 @@ class ComparePlaybackEngine:
         if chunk.size == 0:
             self._payload = {}
             return
-        artifact = detect_artifacts(chunk, lead_off=False)
+        artifact = detect_artifacts(chunk, lead_off=False, fs=self._rate)
         ts = int(time.time() * 1_000_000)
         payload = self._inference.predict_window(
             chunk, ts, artifact, lead_off=False, effective_hz=self._rate

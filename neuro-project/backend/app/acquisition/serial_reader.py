@@ -13,6 +13,9 @@ from backend.app.acquisition.base_source import BaseSignalSource
 from backend.app.acquisition.parser import Sample, parse_firmware_diag, parse_line
 from backend.app.acquisition.sample_buffer import SampleBuffer
 from backend.app.config import config
+from backend.app.logging_setup import get_logger
+
+log = get_logger(__name__)
 
 
 @dataclass
@@ -50,6 +53,7 @@ class SerialADS1015Source(BaseSignalSource):
         self._io_lock = threading.Lock()
         self._last_lead_heartbeat_change: float = 0.0
         self._last_lead_heartbeat_value: Optional[bool] = None
+        self._last_error_log: float = 0.0
 
     @property
     def connected(self) -> bool:
@@ -126,6 +130,7 @@ class SerialADS1015Source(BaseSignalSource):
                 self._ser.flush()
             return True
         except (serial.SerialException, OSError):
+            log.warning("Serial write failed (%s)", line.strip(), exc_info=True)
             return False
 
     def _run(self) -> None:
@@ -175,5 +180,15 @@ class SerialADS1015Source(BaseSignalSource):
                 self.stats.effective_hz = self.buffer.effective_rate_hz()
                 if self.on_sample:
                     self.on_sample(sample)
+            except (serial.SerialException, OSError) as exc:
+                # Cable unplugged / device reset: report once and stop the reader
+                # instead of spinning on a dead handle.
+                log.error("Serial port %s lost: %s", self.port, exc)
+                self.stats.connected = False
+                break
             except Exception:
+                now = time.time()
+                if now - self._last_error_log > 10.0:
+                    self._last_error_log = now
+                    log.warning("Serial read loop error", exc_info=True)
                 time.sleep(0.05)

@@ -177,7 +177,7 @@ static void startFallbackMode() {
 
 static void fallbackSample(int16_t *rawOut, float *voltOut) {
   const float t = sampleCount / (float)SAMPLE_RATE_HZ;
-  const float v = 1.65f + 0.04f * sinf(2.0f * PI * 10.0f * t);
+  const float v = 1.65f + 160e-6f * sinf(2.0f * PI * 10.0f * t);
   *voltOut = v;
   *rawOut = (int16_t)(v * 2048.0f);
 }

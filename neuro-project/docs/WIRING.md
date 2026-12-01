@@ -22,7 +22,7 @@ Optional LM358 buffer is **not** connected to A0 in the primary path.
 | GPIO25 | LED anode via 330 Ω (cathode GND) |
 | GPIO26 | NPN base via 1 kΩ (buzzer low-side switch) |
 
-NPN: base 10 kΩ to GND, emitter GND, collector to buzzer (−). Buzzer (+) to suitable supply.
+NPN: base 10 kΩ to GND, emitter GND, collector to buzzer (−). Buzzer (+) to suitable supply. Use an **active buzzer**; a flyback diode is **not** required (only for inductive magnetic buzzers).
 
 ## ADC settings (firmware)
 

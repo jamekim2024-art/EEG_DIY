@@ -19,8 +19,12 @@ export function BuzzerPanel({ status, simulation }: Props) {
       <div className="hardware-alerts card">
         <h3 className="card-title">Buzzer &amp; LED (hardware)</h3>
         <p className="muted">Demo mode — connect ESP32 to see live buzzer/LED state.</p>
+        {labelCue && buzzerOn && (
+          <p className="buzzer-sim-cue">🔊 Cue beep (simulated — would sound on GPIO26)</p>
+        )}
         <p className="hint">
-          On hardware: buzzer sounds when electrodes are off (lead-off). LED is on when leads are connected.
+          On hardware: buzzer sounds when electrodes are off (lead-off) and as audio cues during trials. LED is on
+          when leads are connected.
         </p>
       </div>
     );
@@ -56,7 +60,9 @@ export function BuzzerPanel({ status, simulation }: Props) {
           <div className="alert-state">{buzzerOn ? "SOUNDING" : "Silent"}</div>
           <p className="alert-detail">
             {labelCue
-              ? "Label cue — you switched from eyes closed to blink or eyes open."
+              ? status?.experiment?.active
+                ? "Trial cue — 1 beep: start task · 2 beeps: stop & relax · 3 beeps: done."
+                : "Label cue — eyes-closed segment ended, open your eyes."
               : buzzerOn && leadBuzzer
                 ? "Lead-off detected — re-seat electrodes. Short beep on GPIO26."
                 : "Leads OK — buzzer is off."}

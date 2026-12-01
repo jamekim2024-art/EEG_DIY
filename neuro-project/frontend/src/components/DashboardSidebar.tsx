@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SectionKey, DashboardPrefs } from "../hooks/useDashboardPrefs";
 import { PROJECT_RECORDINGS_PATH } from "../lib/sessions";
-import { apiPost } from "../hooks/useLiveStream";
+import { apiGet, apiPost } from "../hooks/useLiveStream";
 import { ConnectionBar } from "./ConnectionBar";
-import type { SystemStatus } from "../types";
+import { describeResult, trainInBackground } from "../lib/training";
+import type { AppSettings, SystemStatus } from "../types";
 
 const SECTION_LABELS: { key: SectionKey; label: string }[] = [
   { key: "status", label: "System status" },
@@ -14,6 +15,12 @@ const SECTION_LABELS: { key: SectionKey; label: string }[] = [
   { key: "ai", label: "AI classifier" },
   { key: "artifacts", label: "Artifacts" },
   { key: "experiment", label: "Experiment" },
+];
+
+const EXPERIMENTS = [
+  { protocol: "eyes_open_vs_closed", label: "Eyes open / closed", hint: "40 trials × 10 s (~7 min)" },
+  { protocol: "blink_response", label: "Blink", hint: "10 trials × 5 s (~1 min)" },
+  { protocol: "all_states", label: "All states", hint: "Open, closed, blink, rest — 32 trials × 10 s (~5 min)" },
 ];
 
 type Props = {
@@ -51,7 +58,34 @@ export function DashboardSidebar({
   }
 
   const actionsDisabled = backendOnline === false;
+  const [trainState, setTrainState] = useState<string | null>(null);
+
+  async function trainAll() {
+    try {
+      const res = await trainInBackground({}, (s) =>
+        setTrainState(`Training… ${Math.round((s.progress ?? 0) * 100)}%`)
+      );
+      onMessage(describeResult(res), "ok");
+    } catch (e) {
+      onMessage(e instanceof Error ? e.message : "Training failed", "err");
+    } finally {
+      setTrainState(null);
+    }
+  }
+  const experimentActive = Boolean(status?.experiment?.active);
   const [subjectName, setSubjectName] = useState("subject_a");
+  useEffect(() => {
+    let cancelled = false;
+    apiGet("/settings")
+      .then((s) => {
+        const alias = (s as AppSettings).participant_alias;
+        if (!cancelled && alias && alias !== "anonymous") setSubjectName(alias);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const setLabel = (label: string) =>
     safeAction(`Label: ${label || "cleared"}`, "/recording/label", { label });
@@ -99,7 +133,7 @@ export function DashboardSidebar({
   }
 
   return (
-    <aside className={`dash-sidebar ${prefs.sidebarOpen ? "open" : "closed"}`}>
+    <aside className={`dash-sidebar ${prefs.sidebarOpen ? "open" : "closed"}`} aria-label="Connection, recording and display settings">
       <ConnectionBar
         serialPort={prefs.serialPort}
         demoMode={prefs.demoMode}
@@ -185,7 +219,7 @@ export function DashboardSidebar({
               key={l || "clear"}
               type="button"
               className={`btn chip ${status?.recording_label === l ? "active" : "ghost"}`}
-              disabled={actionsDisabled}
+              disabled={actionsDisabled || experimentActive}
               onClick={() => setLabel(l)}
             >
               {l || "Clear label"}
@@ -208,18 +242,49 @@ export function DashboardSidebar({
           <button className="btn ghost" disabled={actionsDisabled} onClick={() => stopRecording()}>
             Stop recording (save to project)
           </button>
+        </div>
+        <h4 className="card-subtitle">Guided trials</h4>
+        <p className="hint">
+          Labels and buzzer cues are set automatically. Recording starts if it isn&apos;t already running.
+        </p>
+        <div className="btn-stack">
+          {EXPERIMENTS.map((e) => (
+            <button
+              key={e.protocol}
+              className="btn secondary"
+              disabled={actionsDisabled || experimentActive}
+              title={e.hint}
+              onClick={() =>
+                safeAction(`${e.label} trials started`, "/experiment/start", {
+                  protocol: e.protocol,
+                  participant_alias: subjectName,
+                })
+              }
+            >
+              {e.label}
+            </button>
+          ))}
           <button
-            className="btn secondary"
-            disabled={actionsDisabled}
-            onClick={() => safeAction("Experiment started", "/experiment/start", { protocol: "eyes_open_vs_closed" })}
+            className="btn ghost"
+            disabled={actionsDisabled || !experimentActive}
+            onClick={() => safeAction("Experiment stopped", "/experiment/stop")}
           >
-            Eyes open / closed
-          </button>
-          <button className="btn ghost" disabled={actionsDisabled} onClick={() => safeAction("Experiment stopped", "/experiment/stop")}>
             Stop experiment
           </button>
-          <button className="btn secondary" disabled={actionsDisabled} onClick={() => safeAction("Training started (may take a minute)", "/models/train", {})}>
-            Train model
+          <button
+            className="btn ghost"
+            disabled={actionsDisabled}
+            onClick={() =>
+              safeAction(
+                status?.esp32_connected ? "Buzzer test beep sent" : "Buzzer cue (simulated — connect ESP32 to hear it)",
+                "/buzzer/test"
+              )
+            }
+          >
+            Test buzzer
+          </button>
+          <button className="btn secondary" disabled={actionsDisabled || trainState !== null} onClick={() => trainAll()}>
+            {trainState ?? "Train model"}
           </button>
         </div>
       </div>

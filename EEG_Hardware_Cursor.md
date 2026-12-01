@@ -23,8 +23,7 @@ Use red for 3.3 V, black for GND, orange for 5 V, green for analog, blue for SDA
 | GPIO26 | 1 kΩ resistor, then NPN base | Verify transistor pinout |
 | NPN base | 10 kΩ resistor, other leg GND | Keeps buzzer off at reset |
 | NPN collector | Buzzer negative | Low-side switch |
-| Buzzer positive | Supply matching buzzer rating | Confirm current and transistor suitability |
-| Flyback diode | Cathode to buzzer positive; anode to collector | For inductive magnetic buzzer |
+| Buzzer positive | Supply matching buzzer rating | **Active buzzer** (built-in oscillator): no flyback diode |
 | LM358 pin 8 | Regulated 5 V bench rail | Common ground with ESP32; do not feed 5 V to GPIO |
 | LM358 pin 8 | 0.1 µF capacitor, other leg pin 4 | Decoupling; observe polarity if applicable |
 | LM358 pin 3 | AD8232 OUT | Optional parallel buffer experiment |
