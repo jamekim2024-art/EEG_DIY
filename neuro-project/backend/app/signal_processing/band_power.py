@@ -14,6 +14,7 @@ def _band_power(freqs: np.ndarray, psd: np.ndarray, band: Tuple[float, float]) -
     if freqs.size == 0:
         return 0.0
     lo, hi = band
+    hi = min(hi, config.spectrum_max_hz)
     mask = (freqs >= lo) & (freqs < hi)
     if not np.any(mask):
         return 0.0

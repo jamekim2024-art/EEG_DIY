@@ -22,6 +22,7 @@ static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
 static const uint32_t HEARTBEAT_INTERVAL_MS = 5000;
 static const uint32_t I2C_HZ = 100000UL;
 static const uint32_t LEAD_OFF_BEEP_MS = 180;
+static const uint32_t LABEL_CUE_BEEP_MS = 250;
 
 static const uint8_t ADS_ADDRS[] = {0x48, 0x49, 0x4A, 0x4B};
 
@@ -39,8 +40,11 @@ static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
 static bool leadOffLatched = false;
 static uint32_t leadHighSinceMs = 0;
-static const uint32_t LEAD_DEBOUNCE_MS = 150;
+static uint32_t leadLowSinceMs = 0;
+static const uint32_t LEAD_DEBOUNCE_MS = 250;
+static const uint32_t LEAD_RELEASE_DEBOUNCE_MS = 400;
 static bool lastEmittedLeadOff = false;
+static String hostLineBuf;
 
 static void diag(const char *msg) {
   Serial.print(F("# "));
@@ -197,11 +201,31 @@ static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool le
 #endif
 }
 
+static void scheduleBuzzerMs(uint32_t durationMs) {
+  const uint32_t nowMs = millis();
+  const uint32_t until = nowMs + durationMs;
+  if (buzzerUntilMs < until) {
+    buzzerUntilMs = until;
+    setBuzzer(true);
+  }
+}
+
+static void tickBuzzer() {
+  const uint32_t nowMs = millis();
+  if (buzzerUntilMs != 0 && nowMs >= buzzerUntilMs) {
+    setBuzzer(false);
+    buzzerUntilMs = 0;
+  }
+}
+
+static void pulseBuzzerCue() { scheduleBuzzerMs(LABEL_CUE_BEEP_MS); }
+
 static bool readLeadOffDebounced() {
   const bool rawHigh =
       (digitalRead(PIN_LO_PLUS) == HIGH) || (digitalRead(PIN_LO_MINUS) == HIGH);
   const uint32_t nowMs = millis();
   if (rawHigh) {
+    leadLowSinceMs = 0;
     if (leadHighSinceMs == 0) {
       leadHighSinceMs = nowMs;
     }
@@ -210,9 +234,34 @@ static bool readLeadOffDebounced() {
     }
   } else {
     leadHighSinceMs = 0;
-    leadOffLatched = false;
+    if (leadLowSinceMs == 0) {
+      leadLowSinceMs = nowMs;
+    }
+    if ((nowMs - leadLowSinceMs) >= LEAD_RELEASE_DEBOUNCE_MS) {
+      leadOffLatched = false;
+    }
   }
   return leadOffLatched;
+}
+
+static void pollHostCommands() {
+  while (Serial.available() > 0) {
+    const char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (hostLineBuf.length() == 0) {
+        continue;
+      }
+      hostLineBuf.trim();
+      hostLineBuf.toLowerCase();
+      if (hostLineBuf == "buzz" || hostLineBuf.endsWith("cmd buzz") ||
+          hostLineBuf.indexOf("cmd buzz") >= 0) {
+        pulseBuzzerCue();
+      }
+      hostLineBuf = "";
+    } else if (hostLineBuf.length() < 64) {
+      hostLineBuf += c;
+    }
+  }
 }
 
 static void emitStatusHeartbeat() {
@@ -231,15 +280,10 @@ static void updateLeadFeedback(bool leadOff) {
     setStatusLED(true);
   }
 
-  const uint32_t nowMs = millis();
   if (leadOff && !prevLeadOff) {
-    setBuzzer(true);
-    buzzerUntilMs = nowMs + LEAD_OFF_BEEP_MS;
+    scheduleBuzzerMs(LEAD_OFF_BEEP_MS);
   }
-  if (buzzerUntilMs != 0 && nowMs >= buzzerUntilMs) {
-    setBuzzer(false);
-    buzzerUntilMs = 0;
-  }
+  tickBuzzer();
   prevLeadOff = leadOff;
 }
 
@@ -280,6 +324,9 @@ void setup() {
 
 void loop() {
   if (!acquisitionEnabled) return;
+
+  pollHostCommands();
+  tickBuzzer();
 
   const uint32_t nowUs = micros();
   if ((int32_t)(nowUs - nextSampleUs) >= 0) {

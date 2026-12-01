@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { LivePayload } from "../types";
+import { formatDuration, formatSessionWhen, type SessionMeta } from "../lib/sessions";
 import { apiGet, apiPost, useLiveStream } from "../hooks/useLiveStream";
 import { BandCards, BandCompareChart } from "../components/Panels";
 import { LiveBiosignalChart, SpectrumChart } from "../components/Charts";
-
-type SessionMeta = {
-  session_id: string;
-  participant_alias?: string;
-  sample_count?: number;
-};
 
 export function ComparePage() {
   const { data, status, hasSignal, backendOnline } = useLiveStream();
@@ -21,21 +16,34 @@ export function ComparePage() {
   const [err, setErr] = useState<string | null>(null);
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  useEffect(() => {
-    apiGet("/sessions")
+  const [manualPick, setManualPick] = useState(false);
+
+  const reloadSessions = () =>
+    apiGet("/sessions/training")
       .then((s) => setSessions(s as SessionMeta[]))
-      .catch(() => setSessions([]));
+      .catch(() =>
+        apiGet("/sessions")
+          .then((s) => setSessions(s as SessionMeta[]))
+          .catch(() => setSessions([]))
+      );
+
+  useEffect(() => {
+    reloadSessions();
   }, []);
 
   useEffect(() => {
+    if (manualPick) return;
     const fromState = (location.state as { sessionId?: string } | null)?.sessionId;
     const fromQuery = searchParams.get("session");
     const id = fromQuery || fromState || "";
     if (id) setPick(id);
-  }, [location.state, searchParams]);
+  }, [location.state, searchParams, manualPick]);
 
   useEffect(() => {
-    if (!pick) return;
+    if (!pick) {
+      setSavedSnap(null);
+      return;
+    }
     setErr(null);
     apiPost("/compare/start", { session_id: pick })
       .then((res) => {
@@ -44,22 +52,14 @@ export function ComparePage() {
       })
       .catch((e) => {
         setErr(e instanceof Error ? e.message : "Compare start failed");
+        setSavedSnap(null);
       });
   }, [pick]);
 
-  const startCompare = async () => {
-    if (!pick) return;
-    setErr(null);
-    try {
-      const res = await apiPost("/compare/start", { session_id: pick });
-      const cmp = (res as { compare?: LivePayload }).compare;
-      if (cmp?.waveform) setSavedSnap(cmp);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Compare start failed");
-    }
+  const stopCompare = () => {
+    apiPost("/compare/stop");
+    setSavedSnap(null);
   };
-
-  const stopCompare = () => apiPost("/compare/stop");
 
   const livePayload = {
     ...data,
@@ -76,6 +76,8 @@ export function ComparePage() {
     psd: saved?.psd,
     enabled_bands: enabled,
   };
+
+  const pickedMeta = sessions.find((s) => s.session_id === pick);
 
   return (
     <div className="page compare-page">
@@ -97,29 +99,42 @@ export function ComparePage() {
 
       {err && <div className="banner banner-err">{err}</div>}
 
-      <motionControls
-        sessions={sessions}
-        pick={pick}
-        onPick={setPick}
-        onStart={startCompare}
-        onStop={stopCompare}
-        compareActive={Boolean(status?.compare_playback_active)}
-      />
-
       <div className="compare-panes">
         <section className="compare-pane saved-pane">
-          <h2>Saved subject</h2>
-          <p className="pane-meta">
-            {saved?.participant ?? "—"} · session {(saved?.session_id ?? pick) || "none"}
-          </p>
-          {saved?.waveform?.filtered?.length ? (
+          <h2>Saved recording (dataset)</h2>
+          <SavedDatasetPicker
+            sessions={sessions}
+            pick={pick}
+            onPick={(id) => {
+              setManualPick(true);
+              setPick(id);
+            }}
+            onRefresh={reloadSessions}
+          />
+          {pickedMeta && (
+            <p className="pane-meta compare-dataset-meta">
+              {pickedMeta.participant_alias || "Anonymous"} · {formatSessionWhen(pickedMeta.started_at)} ·{" "}
+              {formatDuration(pickedMeta.duration_seconds, pickedMeta.sample_count)} · {pickedMeta.sample_count ?? 0}{" "}
+              samples
+            </p>
+          )}
+          {pick && (
+            <div className="btn-row compare-pane-actions">
+              <button type="button" className="btn ghost" onClick={stopCompare}>
+                Stop saved playback
+              </button>
+            </div>
+          )}
+          {saved?.waveform?.filtered?.length || saved?.waveform?.raw?.length ? (
             <>
               <LiveBiosignalChart data={savedPayload} mode="filtered" height={220} />
               <BandCards data={savedPayload} showToggles={false} />
               <SpectrumChart data={savedPayload} height={160} />
             </>
+          ) : pick ? (
+            <p className="muted">Loading selected recording…</p>
           ) : (
-            <p className="muted">Loading saved session… pick a session if none is playing.</p>
+            <p className="muted">Choose a session from your dataset above (same files as Dashboard recordings).</p>
           )}
         </section>
 
@@ -135,7 +150,9 @@ export function ComparePage() {
               <SpectrumChart data={livePayload} height={160} />
             </>
           ) : (
-            <p className="muted">Connect hardware or start demo on the dashboard.</p>
+            <p className="muted">
+              Connect hardware or start demo on the <Link to="/">dashboard</Link>.
+            </p>
           )}
         </section>
       </div>
@@ -150,58 +167,45 @@ export function ComparePage() {
   );
 }
 
-function motionControls({
+function SavedDatasetPicker({
   sessions,
   pick,
   onPick,
-  onStart,
-  onStop,
-  compareActive,
+  onRefresh,
 }: {
   sessions: SessionMeta[];
   pick: string;
-  onPick: (v: string) => void;
-  onStart: () => void;
-  onStop: () => void;
-  compareActive: boolean;
+  onPick: (id: string) => void;
+  onRefresh: () => void;
 }) {
   return (
-    <div className="card compare-controls">
+    <div className="compare-dataset-picker card inset">
       <label className="field">
-        <span>Saved session</span>
+        <span>Choose from dataset</span>
         <select value={pick} onChange={(e) => onPick(e.target.value)}>
-          <option value="">Select…</option>
+          <option value="">Select a recorded session…</option>
           {sessions.map((s) => (
             <option key={s.session_id} value={s.session_id}>
-              {s.participant_alias || s.session_id} ({s.sample_count ?? 0} samples)
+              {s.participant_alias || "Anonymous"} · {formatSessionWhen(s.started_at)} · {s.sample_count ?? 0} samples ·{" "}
+              {s.session_id.slice(0, 8)}…
             </option>
           ))}
         </select>
       </label>
-      <motionActions onStart={onStart} onStop={onStop} compareActive={compareActive} disabled={!pick} />
-    </div>
-  );
-}
-
-function motionActions({
-  onStart,
-  onStop,
-  compareActive,
-  disabled,
-}: {
-  onStart: () => void;
-  onStop: () => void;
-  compareActive: boolean;
-  disabled: boolean;
-}) {
-  return (
-    <div className="btn-row">
-      <button type="button" className="btn primary" disabled={disabled} onClick={onStart}>
-        Start compare playback
-      </button>
-      <button type="button" className="btn ghost" disabled={!compareActive} onClick={onStop}>
-        Stop
-      </button>
+      <div className="btn-row">
+        <button type="button" className="btn ghost" onClick={onRefresh}>
+          Refresh list
+        </button>
+        <Link to="/dataset" className="btn ghost">
+          Open dataset
+        </Link>
+        <Link to="/model" className="btn ghost">
+          Model page
+        </Link>
+      </div>
+      {!sessions.length && (
+        <p className="hint">No files yet — record on the Dashboard (saved under neuro-project/data/raw/).</p>
+      )}
     </div>
   );
 }

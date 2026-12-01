@@ -159,7 +159,12 @@ export function ConnectionBar({
           {status?.lead_status === "waiting" && Boolean(status?.esp32_connected) && (
             <span className="pill pill-warn">Lead…</span>
           )}
-        {status?.buzzer_active && <span className="pill pill-buzzer">Buzzer ON</span>}
+        {status?.buzzer_active && status.buzzer_reason === "label_cue" && (
+          <span className="pill pill-buzzer-cue">Label cue</span>
+        )}
+        {status?.buzzer_active && status.buzzer_reason !== "label_cue" && (
+          <span className="pill pill-buzzer alarm">Buzzer ON</span>
+        )}
         </div>
 
         <label className="field">

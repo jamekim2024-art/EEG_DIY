@@ -22,6 +22,7 @@ from backend.app.ml.inference import InferenceEngine
 from backend.app.signal_processing.artifacts import detect_artifacts
 from backend.app.signal_processing.band_settings import get_enabled_bands
 from backend.app.signal_processing.waveform_display import build_display_waveform
+from backend.app.label_buzzer import should_pulse_label_buzzer
 from backend.app.storage.recordings import RecordingStore
 
 
@@ -42,6 +43,12 @@ class NeuroRuntime:
         self.demo_mode = False
         self.playback_mode = False
         self.recording_label: str = ""
+        self._prev_recording_label: str = ""
+        self._stable_lead_status: str = "waiting"
+        self._lead_candidate: str = "waiting"
+        self._lead_candidate_since: float = 0.0
+        self._cue_buzzer_until: float = 0.0
+        self._bands_ema: Dict[str, Dict[str, float]] = {}
 
     def connect_serial(self, port: Optional[str] = None) -> None:
         try:
@@ -123,6 +130,19 @@ class NeuroRuntime:
         allowed = {"", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"}
         if label not in allowed:
             raise ValueError(f"Invalid label: {label}")
+        prev = self.recording_label
+        if should_pulse_label_buzzer(prev, label):
+            src = self.source
+            if (
+                src
+                and not self.demo_mode
+                and not self.playback_mode
+                and isinstance(src, SerialADS1015Source)
+                and src.connected
+            ):
+                if src.send_command("# cmd buzz"):
+                    self._cue_buzzer_until = time.time() + 0.35
+        self._prev_recording_label = prev
         self.recording_label = label
         return label
 
@@ -143,14 +163,49 @@ class NeuroRuntime:
         with self._lock:
             self._cached_waveform = {}
             self.latest_payload = {}
+        self._bands_ema = {}
         self._stop.clear()
+        self._stable_lead_status = "waiting"
+        self._lead_candidate = "waiting"
+        self._lead_candidate_since = 0.0
 
     def disconnect(self) -> None:
         self._disconnect_source()
         self.stop_compare_playback()
 
+    def _analysis_window_seconds(self) -> float:
+        return max(config.window_seconds, config.band_analysis_seconds)
+
+    def _smooth_bands(self, bands: Dict) -> Dict:
+        if not bands:
+            return bands
+        alpha = config.band_ui_ema_alpha
+        out: Dict = {}
+        for key, values in bands.items():
+            if not isinstance(values, dict):
+                continue
+            prev = self._bands_ema.get(key, {})
+            row: Dict[str, float] = {}
+            for metric in ("absolute", "relative"):
+                if metric not in values:
+                    continue
+                val = float(values[metric])
+                old = prev.get(metric)
+                row[metric] = val if old is None else alpha * val + (1.0 - alpha) * old
+            out[key] = row
+            self._bands_ema[key] = row
+        return out
+
+    def _finalize_analysis_payload(self, payload: Dict) -> Dict:
+        payload = dict(payload)
+        payload.pop("waveform", None)
+        if payload.get("bands_reliable") and payload.get("bands"):
+            payload["bands"] = self._smooth_bands(payload["bands"])
+        payload.pop("bands_reliable", None)
+        return payload
+
     def _prime_analysis_from_buffer(self) -> None:
-        seconds = max(config.window_seconds, 5.0)
+        seconds = self._analysis_window_seconds()
         x = self.buffer.get_voltage_array(seconds)
         if x.size == 0:
             return
@@ -160,12 +215,15 @@ class NeuroRuntime:
             eff = float(self.playback._rate)
         artifact = detect_artifacts(x, lead_off=lead_off)
         ts = int(time.time() * 1_000_000)
-        payload = self.inference.predict_window(x, ts, artifact, lead_off, eff)
-        payload.pop("waveform", None)
+        payload = self._finalize_analysis_payload(
+            self.inference.predict_window(x, ts, artifact, lead_off, eff)
+        )
+        wf_voltages = self.buffer.get_voltage_array(config.ui_waveform_seconds)
         self._cached_waveform = build_display_waveform(
-            x,
+            wf_voltages,
             seconds=config.ui_waveform_seconds,
             max_points=config.ui_waveform_max_points,
+            fs=eff,
         )
         with self._lock:
             self.latest_payload = payload
@@ -183,21 +241,26 @@ class NeuroRuntime:
         interval = 1.0 / config.analysis_update_hz
         while not self._stop.is_set():
             try:
-                seconds = max(config.window_seconds, 5.0)
+                seconds = self._analysis_window_seconds()
                 x = self.buffer.get_voltage_array(seconds)
                 lead_off = self._effective_lead_off()
                 eff = self.buffer.effective_rate_hz()
                 if self.playback_mode and eff <= 0:
                     eff = config.sampling_rate
+                if self.playback_mode and self.playback:
+                    eff = float(self.playback._rate)
                 artifact = detect_artifacts(x, lead_off=lead_off)
                 ts = int(time.time() * 1_000_000)
-                payload = self.inference.predict_window(x, ts, artifact, lead_off, eff)
-                payload.pop("waveform", None)
+                payload = self._finalize_analysis_payload(
+                    self.inference.predict_window(x, ts, artifact, lead_off, eff)
+                )
                 if x.size > 0:
+                    wf_voltages = self.buffer.get_voltage_array(config.ui_waveform_seconds)
                     wf = build_display_waveform(
-                        x,
+                        wf_voltages,
                         seconds=config.ui_waveform_seconds,
                         max_points=config.ui_waveform_max_points,
+                        fs=eff,
                     )
                     with self._lock:
                         self._cached_waveform = wf
@@ -210,14 +273,14 @@ class NeuroRuntime:
             time.sleep(interval)
 
     def _effective_lead_off(self) -> bool:
-        stats = getattr(self.source, "stats", None)
-        if stats and stats.status_seen and stats.lead_off_reported is not None:
-            return bool(stats.lead_off_reported)
         if not self.buffer.has_samples():
+            stats = getattr(self.source, "stats", None)
+            if stats and stats.status_seen and stats.lead_off_reported is not None:
+                return bool(stats.lead_off_reported)
             return False
-        return self.buffer.last_lead_off()
+        return self.buffer.lead_off_majority(seconds=0.75, threshold=0.55)
 
-    def _lead_status_string(self) -> str:
+    def _raw_lead_status(self) -> str:
         stats = getattr(self.source, "stats", None)
         if (
             self.source
@@ -226,16 +289,32 @@ class NeuroRuntime:
             and isinstance(stats, object)
             and getattr(stats, "connected", False)
         ):
-            if not self.buffer.has_samples() and not getattr(stats, "status_seen", False):
+            if self.buffer.size() < 50 and not getattr(stats, "status_seen", False):
                 return "waiting"
             if self._effective_lead_off():
                 return "disconnected"
             return "connected"
-        if self.buffer.has_samples() and self._effective_lead_off():
-            return "disconnected"
         if self.buffer.has_samples():
-            return "connected"
+            return "disconnected" if self._effective_lead_off() else "connected"
         return "waiting"
+
+    def _lead_status_string(self) -> str:
+        now = time.time()
+        raw = self._raw_lead_status()
+        if raw != self._lead_candidate:
+            self._lead_candidate = raw
+            self._lead_candidate_since = now
+        elif now - self._lead_candidate_since >= 0.5:
+            self._stable_lead_status = raw
+        return self._stable_lead_status
+
+    def _buzzer_state(self, hw: bool, lead: str) -> tuple[bool, Optional[str]]:
+        now = time.time()
+        if hw and now < self._cue_buzzer_until:
+            return True, "label_cue"
+        if hw and lead == "disconnected":
+            return True, "lead"
+        return False, None
 
     def _ads_status_label(self) -> tuple[bool, bool, str]:
         """Returns (ads_detected, fallback_mode, ads_ui_state: ok|fallback|checking|missing)."""
@@ -263,6 +342,7 @@ class NeuroRuntime:
         ads_ok, fallback, ads_state = self._ads_status_label()
         lead = self._lead_status_string()
         hw = connected and not self.demo_mode and not self.playback_mode
+        buzzer_active, buzzer_reason = self._buzzer_state(hw, lead)
         return {
             "esp32_connected": hw,
             "ads1015_detected": ads_ok and not fallback,
@@ -270,7 +350,8 @@ class NeuroRuntime:
             "fallback_mode": fallback and hw,
             "sample_rate_hz": round(eff or config.sampling_rate, 1),
             "lead_status": lead,
-            "buzzer_active": lead == "disconnected" and hw,
+            "buzzer_active": buzzer_active,
+            "buzzer_reason": buzzer_reason,
             "led_active": lead == "connected" and hw,
             "demo_mode": self.demo_mode,
             "simulation_mode": self.demo_mode or self.playback_mode,

@@ -17,7 +17,15 @@ def calculate_psd(
     if x.size < 16:
         return np.array([]), np.array([])
     if nperseg is None:
-        nperseg = min(len(x), int(fs))
-    freqs, psd = signal.welch(x, fs=fs, nperseg=nperseg)
+        nperseg = min(len(x), int(fs * 2))
+    nperseg = max(16, min(nperseg, len(x)))
+    noverlap = nperseg // 2
+    freqs, psd = signal.welch(
+        x,
+        fs=fs,
+        nperseg=nperseg,
+        noverlap=noverlap,
+        window="hann",
+    )
     mask = (freqs >= config.spectrum_min_hz) & (freqs <= config.spectrum_max_hz)
     return freqs[mask], psd[mask]

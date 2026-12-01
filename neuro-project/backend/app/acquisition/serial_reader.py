@@ -47,6 +47,9 @@ class SerialADS1015Source(BaseSignalSource):
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._last_ts: Optional[int] = None
+        self._io_lock = threading.Lock()
+        self._last_lead_heartbeat_change: float = 0.0
+        self._last_lead_heartbeat_value: Optional[bool] = None
 
     @property
     def connected(self) -> bool:
@@ -113,6 +116,18 @@ class SerialADS1015Source(BaseSignalSource):
         recent = self.buffer.get_recent(0.01)
         return recent[-1] if recent else None
 
+    def send_command(self, line: str) -> bool:
+        if not self._ser or not self._ser.is_open:
+            return False
+        payload = line if line.endswith("\n") else f"{line}\n"
+        try:
+            with self._io_lock:
+                self._ser.write(payload.encode("utf-8"))
+                self._ser.flush()
+            return True
+        except (serial.SerialException, OSError):
+            return False
+
     def _run(self) -> None:
         assert self._ser is not None
         while not self._stop.is_set():
@@ -128,7 +143,17 @@ class SerialADS1015Source(BaseSignalSource):
                         self.stats.ads_detected = bool(diag["ads_detected"])
                         self.stats.fallback_mode = bool(diag["fallback_mode"])
                         if "lead_off" in diag:
-                            self.stats.lead_off_reported = bool(diag["lead_off"])
+                            reported = bool(diag["lead_off"])
+                            now = time.time()
+                            if self._last_lead_heartbeat_value is None:
+                                self.stats.lead_off_reported = reported
+                                self._last_lead_heartbeat_value = reported
+                                self._last_lead_heartbeat_change = now
+                            elif reported != self._last_lead_heartbeat_value:
+                                if now - self._last_lead_heartbeat_change >= 0.5:
+                                    self.stats.lead_off_reported = reported
+                                    self._last_lead_heartbeat_value = reported
+                                    self._last_lead_heartbeat_change = now
                     continue
                 sample = parse_line(line)
                 if sample is None:

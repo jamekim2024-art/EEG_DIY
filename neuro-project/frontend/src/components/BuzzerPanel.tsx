@@ -10,6 +10,8 @@ export function BuzzerPanel({ status, simulation }: Props) {
   const hardware = Boolean(status?.esp32_connected && !simulation);
   const leadOff = status?.lead_status === "disconnected" || status?.lead_status === "off";
   const buzzerOn = Boolean(status?.buzzer_active);
+  const labelCue = status?.buzzer_reason === "label_cue";
+  const leadBuzzer = status?.buzzer_reason === "lead" || (!status?.buzzer_reason && buzzerOn);
   const ledOn = Boolean(status?.led_active);
 
   if (simulation) {
@@ -53,9 +55,11 @@ export function BuzzerPanel({ status, simulation }: Props) {
           <div className="alert-label">Buzzer</div>
           <div className="alert-state">{buzzerOn ? "SOUNDING" : "Silent"}</div>
           <p className="alert-detail">
-            {buzzerOn
-              ? "Lead-off detected — re-seat electrodes. Short beep on GPIO26."
-              : "Leads OK — buzzer is off."}
+            {labelCue
+              ? "Label cue — you switched from eyes closed to blink or eyes open."
+              : buzzerOn && leadBuzzer
+                ? "Lead-off detected — re-seat electrodes. Short beep on GPIO26."
+                : "Leads OK — buzzer is off."}
           </p>
         </div>
 

@@ -24,7 +24,7 @@ class AppConfig:
     highpass_hz: float = 0.5
     lowpass_hz: float = 45.0
     mains_frequency: float = 50.0
-    use_notch: bool = False
+    use_notch: bool = True
 
     delta_band: Tuple[float, float] = (0.5, 4.0)
     theta_band: Tuple[float, float] = (4.0, 8.0)
@@ -34,8 +34,10 @@ class AppConfig:
     spectrum_min_hz: float = 0.5
     spectrum_max_hz: float = 45.0
 
-    window_seconds: float = 2.0
+    window_seconds: float = 4.0
+    band_analysis_seconds: float = 6.0
     window_overlap: float = 0.5
+    band_ui_ema_alpha: float = 0.35
 
     baseline_seconds: float = 2.0
     stimulus_seconds: float = 5.0

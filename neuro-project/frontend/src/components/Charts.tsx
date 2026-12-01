@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import {
   LineChart,
   Line,
@@ -15,18 +15,31 @@ import type { LivePayload } from "../types";
 
 type Props = { data: LivePayload; mode: "raw" | "filtered"; height?: number; onTryDemo?: () => void };
 
-export function LiveBiosignalChart({ data, mode, height = 300, onTryDemo }: Props) {
+function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props) {
+  const waveform = data.waveform;
   const points = useMemo(() => {
-    const series = mode === "raw" ? data.waveform?.raw : data.waveform?.filtered;
-    const timeS = data.waveform?.time_s;
+    const series = mode === "raw" ? waveform?.raw : waveform?.filtered;
+    const timeS = waveform?.time_s;
     if (!series?.length) return [];
-    const fs = data.waveform?.sample_rate ?? 500;
+    const fs = waveform?.sample_rate ?? 500;
     const start = Math.max(0, series.length - 2000);
     return series.slice(start).map((v, i) => ({
       t: timeS?.[start + i] ?? (start + i) / fs,
       v,
     }));
-  }, [data, mode]);
+  }, [waveform?.raw, waveform?.filtered, waveform?.time_s, waveform?.sample_rate, mode]);
+
+  const yDomain = useMemo(() => {
+    if (points.length < 4) return undefined;
+    const ys = points.map((p) => p.v).sort((a, b) => a - b);
+    const lo = ys[Math.floor(ys.length * 0.02)] ?? ys[0];
+    const hi = ys[Math.floor(ys.length * 0.98)] ?? ys[ys.length - 1];
+    const span = Math.max(hi - lo, 1);
+    const pad = span * 0.12;
+    return [lo - pad, hi + pad] as [number, number];
+  }, [points]);
+
+  const unitLabel = waveform?.units ?? "µV";
 
   if (!points.length) {
     return (
@@ -64,15 +77,15 @@ export function LiveBiosignalChart({ data, mode, height = 300, onTryDemo }: Prop
             tick={{ fill: "#94a3b8", fontSize: 12 }}
           />
           <YAxis
-            domain={["auto", "auto"]}
+            domain={yDomain ?? ["auto", "auto"]}
             stroke="#64748b"
             tick={{ fill: "#94a3b8", fontSize: 12 }}
-            width={48}
-            tickFormatter={(v) => Number(v).toFixed(3)}
+            width={56}
+            tickFormatter={(v) => Number(v).toFixed(0)}
           />
           <Tooltip
             contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 8 }}
-            formatter={(v: number) => [`${v.toFixed(4)} V`, mode]}
+            formatter={(v: number) => [`${v.toFixed(1)} ${unitLabel}`, mode]}
             labelFormatter={(l) => `${Number(l).toFixed(2)} s`}
           />
           <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 4" />
@@ -90,6 +103,8 @@ export function LiveBiosignalChart({ data, mode, height = 300, onTryDemo }: Prop
     </div>
   );
 }
+
+export const LiveBiosignalChart = memo(LiveBiosignalChartInner);
 
 export function SerialPlotterPanel({ data, height = 200 }: { data: LivePayload; height?: number }) {
   const points = useMemo(() => {

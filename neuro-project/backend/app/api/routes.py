@@ -172,8 +172,21 @@ def recording_start(req: RecordingStartRequest):
 @router.post("/recording/stop")
 def recording_stop():
     try:
+        if not runtime.recording.active:
+            return {"ok": True, "active": False, "message": "No recording was in progress"}
         meta = runtime.recording.stop()
-        return meta.to_dict() if meta else {"ok": True}
+        if not meta:
+            return {"ok": True, "active": False, "message": "Recording stopped but no session metadata"}
+        payload = meta.to_dict()
+        sid = payload.get("session_id")
+        payload["ok"] = True
+        payload["active"] = False
+        if sid:
+            payload["saved_csv"] = f"data/raw/{sid}.csv"
+            payload["saved_json"] = f"data/raw/{sid}.json"
+            payload["download_csv"] = f"/api/sessions/{sid}/download/csv"
+            payload["download_json"] = f"/api/sessions/{sid}/download/json"
+        return payload
     except Exception as exc:
         raise to_http_error(exc, action="Recording stop") from exc
 
@@ -244,7 +257,7 @@ def download_session_csv(session_id: str):
         sid = _safe_session_id(session_id)
         path = RAW_DIR / f"{sid}.csv"
         if not path.exists():
-            raise ValueError("Session not found")
+            raise FileNotFoundError(f"Session not found: {sid}")
         return FileResponse(path, filename=f"{sid}.csv", media_type="text/csv")
     except Exception as exc:
         raise to_http_error(exc, action="Download") from exc
@@ -252,12 +265,27 @@ def download_session_csv(session_id: str):
 
 @router.get("/sessions/{session_id}/download/json")
 def download_session_json(session_id: str):
+    import json
+
+    from fastapi.responses import Response
+
+    from backend.app.ml.session_labels import session_training_row
+
     try:
         sid = _safe_session_id(session_id)
         path = RAW_DIR / f"{sid}.json"
-        if not path.exists():
-            raise ValueError("Metadata not found for this session")
-        return FileResponse(path, filename=f"{sid}.json", media_type="application/json")
+        if path.exists():
+            return FileResponse(path, filename=f"{sid}.json", media_type="application/json")
+        csv_path = RAW_DIR / f"{sid}.csv"
+        if not csv_path.exists():
+            raise FileNotFoundError(f"Session not found: {sid}")
+        summary = session_training_row(sid)
+        body = json.dumps(summary, indent=2)
+        return Response(
+            content=body,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{sid}.json"'},
+        )
     except Exception as exc:
         raise to_http_error(exc, action="Download") from exc
 

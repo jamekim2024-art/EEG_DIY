@@ -25,7 +25,7 @@ def test_load_labeled_windows(tmp_path, monkeypatch):
             ],
         )
         w.writeheader()
-        for i in range(2000):
+        for i in range(5000):
             w.writerow(
                 {
                     "timestamp_device_us": i,
@@ -36,7 +36,7 @@ def test_load_labeled_windows(tmp_path, monkeypatch):
                     "session_id": sid,
                     "trial_id": "",
                     "stimulus_id": "",
-                    "stimulus_label": "BLINK" if i < 1000 else "REST",
+                    "stimulus_label": "BLINK" if i < 2500 else "REST",
                 }
             )
     rows = load_session_windows(csv_path, None, sid, sid, label_from_column=True)

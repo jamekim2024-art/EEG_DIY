@@ -54,12 +54,27 @@ function triggerBrowserDownload(url: string, filename: string) {
   a.remove();
 }
 
-/** Save CSV + JSON metadata to the user's Downloads folder (browser download). */
-export async function downloadSessionToDevice(sessionId: string, participant?: string) {
-  const detail = (await apiGet(`/sessions/${encodeURIComponent(sessionId)}`)) as SessionMeta;
-  const alias = (participant || detail.participant_alias || "recording").replace(/[^\w.-]+/g, "_");
-  const stamp = detail.started_at ? detail.started_at.slice(0, 10) : "session";
+/** Optional: browser export to the user's Downloads folder (project copy stays in data/raw/). */
+export async function exportSessionToDownloads(
+  sessionId: string,
+  hint?: Pick<SessionMeta, "participant_alias" | "started_at">
+) {
+  let detail = hint;
+  if (!hint?.started_at) {
+    try {
+      detail = { ...hint, ...((await apiGet(`/sessions/${encodeURIComponent(sessionId)}`)) as SessionMeta) };
+    } catch {
+      detail = hint ?? { participant_alias: undefined, started_at: undefined };
+    }
+  }
+  const alias = (detail?.participant_alias || "recording").replace(/[^\w.-]+/g, "_");
+  const stamp = detail?.started_at ? detail.started_at.slice(0, 10) : "session";
   const base = `${alias}_${stamp}_${sessionId.slice(0, 8)}`;
-  triggerBrowserDownload(apiUrl(`/sessions/${sessionId}/download/csv`), `${base}.csv`);
-  triggerBrowserDownload(apiUrl(`/sessions/${sessionId}/download/json`), `${base}.json`);
+  triggerBrowserDownload(apiUrl(`/sessions/${encodeURIComponent(sessionId)}/download/csv`), `${base}.csv`);
+  triggerBrowserDownload(apiUrl(`/sessions/${encodeURIComponent(sessionId)}/download/json`), `${base}.json`);
 }
+
+/** @deprecated Use exportSessionToDownloads — recordings default to project data/raw/ only. */
+export const downloadSessionToDevice = exportSessionToDownloads;
+
+export const PROJECT_RECORDINGS_PATH = "neuro-project/data/raw/";

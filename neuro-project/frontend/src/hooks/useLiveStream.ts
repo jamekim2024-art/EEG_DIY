@@ -1,62 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { LivePayload, SystemStatus } from "../types";
-import { API_BASE, WS_URL, apiDisplayLabel, apiUrl, fetchErrorMessage, fetchWithTimeout } from "./apiClient";
+export { LiveStreamProvider, useLiveStream } from "./LiveStreamProvider";
 
-export function useLiveStream() {
-  const [status, setStatus] = useState<SystemStatus | null>(null);
-  const [data, setData] = useState<LivePayload>({});
-  const [connected, setConnected] = useState(false);
-  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-
-  const checkBackend = useCallback(async () => {
-    try {
-      const res = await fetchWithTimeout(apiUrl("/status"), {}, 5000);
-      setBackendOnline(res.ok);
-      return res.ok;
-    } catch {
-      setBackendOnline(false);
-      return false;
-    }
-  }, []);
-
-  useEffect(() => {
-    checkBackend();
-    const t = setInterval(checkBackend, 8000);
-    return () => clearInterval(t);
-  }, [checkBackend]);
-
-  useEffect(() => {
-    let alive = true;
-    const connect = () => {
-      const ws = new WebSocket(WS_URL);
-      wsRef.current = ws;
-      ws.onopen = () => alive && setConnected(true);
-      ws.onclose = () => {
-        setConnected(false);
-        setTimeout(connect, 2000);
-      };
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.status) setStatus(msg.status);
-          if (msg.data) setData(msg.data);
-        } catch {
-          /* ignore */
-        }
-      };
-    };
-    connect();
-    return () => {
-      alive = false;
-      wsRef.current?.close();
-    };
-  }, []);
-
-  const hasSignal = Boolean(data.waveform?.raw?.length || data.waveform?.filtered?.length);
-
-  return { status, data, wsConnected: connected, hasSignal, backendOnline, checkBackend, apiBase: apiDisplayLabel() };
-}
+import { API_BASE, apiUrl, fetchErrorMessage } from "./apiClient";
 
 export async function apiPost(path: string, body?: unknown, timeoutMs = 30000) {
   const controller = new AbortController();

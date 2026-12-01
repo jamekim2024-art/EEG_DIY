@@ -18,7 +18,7 @@ export function PlaybackBanner({
   return (
     <div className="playback-banner">
       <strong>Recorded playback</strong> — {name} <code>{sid}</code>
-      <motionPlayback
+      <PlaybackBannerActions
         onPause={() => apiPost("/playback/pause").then(() => onMessage("Playback paused", "info"))}
         onResume={() => apiPost("/playback/resume").then(() => onMessage("Playback resumed", "ok"))}
         onLive={() => {
@@ -34,7 +34,7 @@ export function PlaybackBanner({
   );
 }
 
-function motionPlayback({
+function PlaybackBannerActions({
   onPause,
   onResume,
   onLive,

@@ -118,8 +118,9 @@ def build_synthetic_dataset() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         src.start()
         import time
 
-        time.sleep(3.0)
-        x = src.buffer.get_voltage_array(3.0)
+        capture_s = max(8.0, config.band_analysis_seconds + 2.0)
+        time.sleep(capture_s)
+        x = src.buffer.get_voltage_array(capture_s)
         src.stop()
         win = window_sample_count()
         step = max(1, win // 2)

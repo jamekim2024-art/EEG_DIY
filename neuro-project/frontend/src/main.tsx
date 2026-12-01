@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, NavLink, Route, Routes, Link } from "react-router-dom";
+import { LiveStreamProvider } from "./hooks/useLiveStream";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ComparePage } from "./pages/ComparePage";
 import { DatasetPage, ResearchPage } from "./pages/ExtraPages";
@@ -44,7 +45,9 @@ function App() {
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <BrowserRouter>
-      <App />
+      <LiveStreamProvider>
+        <App />
+      </LiveStreamProvider>
     </BrowserRouter>
   </React.StrictMode>
 );

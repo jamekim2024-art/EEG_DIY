@@ -27,7 +27,10 @@ async def ws_live(websocket: WebSocket):
                 "data": payload,
                 "safety_note": "Educational research prototype. Not a medical device.",
             }
-            await websocket.send_text(json.dumps(msg, default=str))
+            try:
+                await websocket.send_text(json.dumps(msg, default=str))
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                break
             await asyncio.sleep(interval)
     except WebSocketDisconnect:
         return

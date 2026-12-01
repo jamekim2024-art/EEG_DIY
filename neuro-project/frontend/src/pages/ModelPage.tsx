@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiDelete, apiGet, apiPost } from "../hooks/useLiveStream";
 import {
-  downloadSessionToDevice,
+  exportSessionToDownloads,
+  PROJECT_RECORDINGS_PATH,
   formatDuration,
   formatLabelSummary,
   formatSessionWhen,
   type SessionMeta,
 } from "../lib/sessions";
+import { buildLabelPayload, SessionTrainTable, type SessionTrainRow } from "../components/SessionTrainTable";
 import type { ModelMetadata, ModelMetrics, ModelsResponse } from "../types/model";
 
 const CLASS_LABELS = ["", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"];
@@ -120,6 +122,8 @@ export function ModelPage() {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [focused, setFocused] = useState<TrainSessionRow | null>(null);
   const [fallbackLabel, setFallbackLabel] = useState("");
+  const [trainSelected, setTrainSelected] = useState<Record<string, boolean>>({});
+  const [trainLabels, setTrainLabels] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [training, setTraining] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "ok" | "err" | "info" } | null>(null);
@@ -138,6 +142,17 @@ export function ModelPage() {
       const trainRows = (await apiGet("/sessions/training")) as TrainSessionRow[];
       setSessions(trainRows);
       setFocusedId((prev) => prev ?? (trainRows[0]?.session_id ?? null));
+      const sel: Record<string, boolean> = {};
+      trainRows.forEach((s) => {
+        sel[s.session_id] = true;
+      });
+      setTrainSelected((prev) => {
+        const merged = { ...sel };
+        trainRows.forEach((s) => {
+          if (s.session_id in prev) merged[s.session_id] = prev[s.session_id];
+        });
+        return merged;
+      });
     } catch (e) {
       setMessage({
         text: e instanceof Error ? e.message : "Could not load recordings",
@@ -165,12 +180,15 @@ export function ModelPage() {
       .catch(() => setFocused(sessions.find((s) => s.session_id === focusedId) ?? null));
   }, [focusedId, sessions]);
 
-  const trainIds = useMemo(() => (focusedId ? [focusedId] : []), [focusedId]);
+  const checkedTrainIds = useMemo(
+    () => sessions.filter((s) => trainSelected[s.session_id]).map((s) => s.session_id),
+    [sessions, trainSelected]
+  );
 
-  const labelPayload: Record<string, string> = useMemo(() => {
-    if (!focusedId || !fallbackLabel) return {};
-    return { [focusedId]: fallbackLabel };
-  }, [focusedId, fallbackLabel]);
+  const trainIdsForHeader = useMemo(
+    () => (checkedTrainIds.length ? checkedTrainIds : focusedId ? [focusedId] : []),
+    [checkedTrainIds, focusedId]
+  );
 
   async function handleTrain(ids: string[]) {
     if (!ids.length) {
@@ -180,10 +198,9 @@ export function ModelPage() {
     setTraining(true);
     setMessage(null);
     try {
-      const labels: Record<string, string> = {};
-      ids.forEach((id) => {
-        if (id === focusedId && fallbackLabel) labels[id] = fallbackLabel;
-      });
+      const extra: Record<string, string> = {};
+      if (focusedId && fallbackLabel) extra[focusedId] = fallbackLabel;
+      const labels = buildLabelPayload(ids, trainLabels, extra);
       const res = (await apiPost(
         "/models/train",
         { session_ids: ids, labels, allow_synthetic: false },
@@ -227,12 +244,12 @@ export function ModelPage() {
           <h1>Model &amp; recordings</h1>
           <p className="subtitle">Choose saved EEG files, review them, train, or play back on the dashboard</p>
         </div>
-        <motionHeaderActions
+        <ModelHeaderActions
           loading={loading}
           training={training}
-          hasFocus={Boolean(focusedId)}
+          hasFocus={Boolean(trainIdsForHeader.length)}
           onRefresh={load}
-          onTrain={() => handleTrain(trainIds)}
+          onTrain={() => handleTrain(trainIdsForHeader)}
         />
       </header>
 
@@ -245,12 +262,44 @@ export function ModelPage() {
         </div>
       )}
 
-      <motionRecordLibrary
+      <DatasetChooser
+        sessions={sessions}
+        focusedId={focusedId}
+        loading={loading}
+        onChoose={setFocusedId}
+        onRefresh={load}
+      />
+
+      <RecordLibrary
         sessions={sessions}
         focusedId={focusedId}
         loading={loading}
         onFocus={setFocusedId}
       />
+
+      {sessions.length > 0 && (
+        <div className="card model-train-table-card">
+          <h3 className="card-title">Train on multiple recordings</h3>
+          <p className="hint">Same controls as the Dataset page — check sessions to include in training.</p>
+          <SessionTrainTable
+            sessions={sessions as SessionTrainRow[]}
+            selected={trainSelected}
+            labels={trainLabels}
+            training={training}
+            showActions={false}
+            onToggle={(id, on) => setTrainSelected((p) => ({ ...p, [id]: on }))}
+            onSelectAll={(on) => {
+              const next: Record<string, boolean> = {};
+              sessions.forEach((s) => {
+                next[s.session_id] = on;
+              });
+              setTrainSelected(next);
+            }}
+            onLabel={(id, lb) => setTrainLabels((p) => ({ ...p, [id]: lb }))}
+            onTrain={() => handleTrain(checkedTrainIds.length ? checkedTrainIds : trainIdsForHeader)}
+          />
+        </div>
+      )}
 
       {focused && (
         <SessionDetailCard
@@ -258,22 +307,20 @@ export function ModelPage() {
           fallbackLabel={fallbackLabel}
           onFallback={setFallbackLabel}
           training={training}
-          onTrain={() => handleTrain(trainIds)}
+          onTrain={() => handleTrain(focusedId ? [focusedId] : [])}
           onDelete={handleDelete}
-          onDownload={() => downloadSessionToDevice(focused.session_id, focused.participant_alias)}
+          onExport={() => exportSessionToDownloads(focused.session_id, { participant_alias: focused.participant_alias, started_at: focused.started_at })}
           onPlay={() => navigate(`/?playback=${encodeURIComponent(focused.session_id)}`)}
           onCompare={() => navigate(`/compare?session=${encodeURIComponent(focused.session_id)}`)}
         />
       )}
 
-      {!loading && !sessions.length && (
-        <motionModelEmptySessions />
-      )}
+      {!loading && !sessions.length && <ModelEmptySessions />}
 
-      {!loading && data?.trained && meta && (
+      {!loading && data?.trained && meta && metrics && (
         <div className="model-layout">
           <div className="model-main">
-            <motionTrainedModel meta={meta} metrics={metrics} classes={classes} />
+            <TrainedModelHero meta={meta} metrics={metrics} classes={classes} />
             {metrics?.confusion_matrix && classes.length > 0 && (
               <div className="card">
                 <h3 className="card-title">Confusion matrix</h3>
@@ -310,7 +357,52 @@ export function ModelPage() {
   );
 }
 
-function motionHeaderActions({
+function DatasetChooser({
+  sessions,
+  focusedId,
+  loading,
+  onChoose,
+  onRefresh,
+}: {
+  sessions: TrainSessionRow[];
+  focusedId: string | null;
+  loading: boolean;
+  onChoose: (id: string | null) => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <div className="card model-dataset-card">
+      <h3 className="card-title">Choose dataset</h3>
+      <p className="hint">Pick a saved recording from <code>{PROJECT_RECORDINGS_PATH}</code> to review or train.</p>
+      <div className="model-dataset-row">
+        <label className="field model-dataset-select">
+          <span>Recording</span>
+          <select
+            value={focusedId ?? ""}
+            disabled={loading && !sessions.length}
+            onChange={(e) => onChoose(e.target.value ? e.target.value : null)}
+          >
+            <option value="">{loading ? "Loading…" : "Select a dataset…"}</option>
+            {sessions.map((s) => (
+              <option key={s.session_id} value={s.session_id}>
+                {s.participant_alias || "Anonymous"} · {formatSessionWhen(s.started_at)} · {s.sample_count ?? 0}{" "}
+                samples · {s.session_id.slice(0, 8)}…
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="btn ghost" onClick={onRefresh} disabled={loading}>
+          Refresh
+        </button>
+        <Link to="/dataset" className="btn ghost">
+          All datasets
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function ModelHeaderActions({
   loading,
   training,
   hasFocus,
@@ -335,7 +427,7 @@ function motionHeaderActions({
   );
 }
 
-function motionRecordLibrary({
+function RecordLibrary({
   sessions,
   focusedId,
   loading,
@@ -349,7 +441,9 @@ function motionRecordLibrary({
   return (
     <div className="card model-library-card">
       <h3 className="card-title">Recorded sessions</h3>
-      <p className="hint">Files from the dashboard recorder (<code>data/raw/</code> on this PC). Click one to review.</p>
+      <p className="hint">
+        Files saved on stop recording under <code>{PROJECT_RECORDINGS_PATH}</code>. Click one to review.
+      </p>
       {loading && !sessions.length ? (
         <p className="muted">Loading recordings…</p>
       ) : !sessions.length ? (
@@ -385,7 +479,7 @@ function SessionDetailCard({
   training,
   onTrain,
   onDelete,
-  onDownload,
+  onExport,
   onPlay,
   onCompare,
 }: {
@@ -395,7 +489,7 @@ function SessionDetailCard({
   training: boolean;
   onTrain: () => void;
   onDelete: () => void;
-  onDownload: () => void;
+  onExport: () => void;
   onPlay: () => void;
   onCompare: () => void;
 }) {
@@ -450,8 +544,8 @@ function SessionDetailCard({
         <button type="button" className="btn secondary" onClick={onCompare}>
           Compare vs live
         </button>
-        <button type="button" className="btn ghost" onClick={onDownload}>
-          Download to device
+        <button type="button" className="btn ghost" onClick={onExport}>
+          Export copy to Downloads
         </button>
         <button type="button" className="btn danger ghost" onClick={onDelete}>
           Delete recording
@@ -461,7 +555,7 @@ function SessionDetailCard({
   );
 }
 
-function motionTrainedModel({
+function TrainedModelHero({
   meta,
   metrics,
   classes,
@@ -508,7 +602,7 @@ function motionTrainedModel({
   );
 }
 
-function motionModelEmptySessions() {
+function ModelEmptySessions() {
   return (
     <div className="empty-state card">
       <h2>No recordings yet</h2>
@@ -520,8 +614,8 @@ function motionModelEmptySessions() {
           Tag states with label chips (blink, eyes open/closed, rest).
         </li>
         <li>
-          <strong>Stop &amp; save to device</strong> — CSV and JSON download to your computer; copies also stay in{" "}
-          <code>data/raw/</code>.
+          <strong>Stop recording (save to project)</strong> — files land in <code>{PROJECT_RECORDINGS_PATH}</code> as CSV
+          + JSON.
         </li>
         <li>Return here to train or play back.</li>
       </ol>

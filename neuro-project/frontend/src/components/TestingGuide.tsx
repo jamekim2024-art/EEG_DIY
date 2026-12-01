@@ -52,7 +52,7 @@ export function TestingGuide() {
         <h4>4. Record or run experiment</h4>
         <ol>
           <li>
-            Sidebar → <strong>Start recording</strong> to save CSV under <code>data/raw/</code>
+            Sidebar → <strong>Start recording</strong> — files are written to <code>neuro-project/data/raw/</code>
           </li>
           <li>
             Or <strong>Eyes open / closed</strong> for the guided protocol (follow on-screen instructions).

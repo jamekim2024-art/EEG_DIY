@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SectionKey, DashboardPrefs } from "../hooks/useDashboardPrefs";
-import { downloadSessionToDevice } from "../lib/sessions";
+import { PROJECT_RECORDINGS_PATH } from "../lib/sessions";
 import { apiPost } from "../hooks/useLiveStream";
 import { ConnectionBar } from "./ConnectionBar";
 import type { SystemStatus } from "../types";
@@ -62,19 +62,36 @@ export function DashboardSidebar({
       return;
     }
     try {
-      const meta = (await apiPost("/recording/stop")) as {
+      const meta = (await apiPost("/recording/stop", {})) as {
         session_id?: string;
-        participant_alias?: string;
         sample_count?: number;
+        active?: boolean;
+        message?: string;
+        saved_csv?: string;
+        saved_json?: string;
       };
+      if (meta?.active === false && !meta.session_id) {
+        onMessage(meta.message ?? "No recording was in progress — click Start recording first", "info");
+        return;
+      }
       const sid = meta?.session_id;
-      if (sid && (meta.sample_count ?? 0) > 0) {
-        await downloadSessionToDevice(sid, meta.participant_alias);
-        onMessage(`Saved ${meta.sample_count} samples — CSV & JSON downloaded`, "ok");
-      } else if (sid) {
-        onMessage(`Recording stopped (${sid}) — file empty, nothing to download`, "info");
+      const n = meta?.sample_count ?? 0;
+      if (sid) {
+        const csv = meta.saved_csv ?? `data/raw/${sid}.csv`;
+        const json = meta.saved_json ?? `data/raw/${sid}.json`;
+        if (n > 0) {
+          onMessage(
+            `Saved ${n} samples → ${PROJECT_RECORDINGS_PATH}${sid} (${csv}, ${json})`,
+            "ok"
+          );
+        } else {
+          onMessage(
+            `Recording stopped (${sid}) — empty file in ${PROJECT_RECORDINGS_PATH}; connect signal and record longer`,
+            "info"
+          );
+        }
       } else {
-        onMessage("Recording stopped", "ok");
+        onMessage(meta?.message ?? "Recording stopped", "ok");
       }
     } catch (e) {
       onMessage(e instanceof Error ? e.message : "Stop failed", "err");
@@ -189,7 +206,7 @@ export function DashboardSidebar({
             Start recording
           </button>
           <button className="btn ghost" disabled={actionsDisabled} onClick={() => stopRecording()}>
-            Stop &amp; save to device
+            Stop recording (save to project)
           </button>
           <button
             className="btn secondary"

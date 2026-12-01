@@ -16,12 +16,12 @@ def window_sample_count() -> int:
     return int(config.window_seconds * config.sampling_rate)
 
 
-def extract_features(x: np.ndarray, realtime: bool = True) -> Dict[str, float]:
+def extract_features(x: np.ndarray, realtime: bool = True, fs: float | None = None) -> Dict[str, float]:
     if x.size < window_sample_count() // 2:
         return {}
 
     y = preprocess_signal(x, realtime=realtime)
-    freqs, psd = calculate_psd(y)
+    freqs, psd = calculate_psd(y, fs=fs)
     bands = calculate_band_powers(freqs, psd)
 
     mean = float(np.mean(y))

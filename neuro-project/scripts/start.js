@@ -194,19 +194,14 @@ async function main() {
   await freePort(API_PORT, { graceful: true });
 
   console.log("[start] Launching backend…");
-  backendChild = run(
-    "backend",
-    PYTHON,
-    ["-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1", "--port", String(API_PORT)],
-    root
-  );
+  backendChild = run("backend", PYTHON, ["-m", "backend.run_uvicorn"], root);
 
   const ok = await waitForBackend(backendChild);
   if (!ok) {
     console.error(
       `\n[backend] Not responding on http://127.0.0.1:${API_PORT}.\n` +
         "  • Check Python errors above\n" +
-        "  • Try: python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000\n"
+        "  • Try: cd neuro-project && python -m backend.run_uvicorn\n"
     );
     shutdown(1);
     return;

@@ -71,6 +71,13 @@ class SampleBuffer:
                 return False
             return self._samples[-1].lead_off
 
+    def lead_off_majority(self, seconds: float = 0.75, threshold: float = 0.5) -> bool:
+        samples = self.get_recent(seconds)
+        if not samples:
+            return False
+        frac = sum(1 for s in samples if s.lead_off) / len(samples)
+        return frac >= threshold
+
     def effective_rate_hz(self, window_seconds: float = 5.0) -> float:
         samples = self.get_recent(window_seconds)
         if len(samples) < 2:

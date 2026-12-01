@@ -11,7 +11,14 @@ export type LivePayload = {
   artifact?: { detected: boolean; type: string };
   signalQuality?: number;
   psd?: { freqs: number[]; values: number[] };
-  waveform?: { raw: number[]; filtered: number[]; time_s?: number[]; sample_rate?: number };
+  waveform?: {
+    raw: number[];
+    filtered: number[];
+    time_s?: number[];
+    sample_rate?: number;
+    units?: string;
+    y_center?: number;
+  };
   status?: Record<string, unknown>;
 };
 
@@ -22,6 +29,7 @@ export type SystemStatus = {
   sample_rate_hz: number;
   lead_status: string;
   buzzer_active?: boolean;
+  buzzer_reason?: "lead" | "label_cue" | null;
   led_active?: boolean;
   demo_mode: boolean;
   simulation_mode: boolean;

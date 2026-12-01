@@ -9,7 +9,7 @@ from typing import Dict, Optional
 import joblib
 import numpy as np
 
-from backend.app.config import MODELS_DIR
+from backend.app.config import MODELS_DIR, config
 from backend.app.ml.schemas import CLASS_LABELS, FEATURE_COLUMNS, FEATURE_SCHEMA_VERSION
 from backend.app.signal_processing.artifacts import ArtifactResult, artifact_to_dict
 from backend.app.signal_processing.band_power import calculate_band_powers
@@ -50,10 +50,16 @@ class InferenceEngine:
         lead_off: bool,
         effective_hz: float,
     ) -> Dict:
+        fs = effective_hz if effective_hz > 0 else config.sampling_rate
         filtered = preprocess_signal(x, realtime=True)
-        freqs, psd = calculate_psd(filtered)
-        bands = calculate_band_powers(freqs, psd)
-        feats = extract_features(x, realtime=True)
+        bands_reliable = not lead_off and x.size >= int(fs * 2)
+        if bands_reliable:
+            freqs, psd = calculate_psd(filtered, fs=fs)
+            bands = calculate_band_powers(freqs, psd)
+        else:
+            freqs, psd = np.array([]), np.array([])
+            bands = calculate_band_powers(freqs, psd)
+        feats = extract_features(x, realtime=True, fs=fs)
         quality = compute_signal_quality(effective_hz, artifact, lead_off, len(x))
 
         prediction = "REST"
@@ -78,6 +84,7 @@ class InferenceEngine:
         return {
             "timestamp": timestamp,
             "bands": bands,
+            "bands_reliable": bands_reliable,
             "baselineChange": changes,
             "prediction": prediction,
             "confidence": confidence,
@@ -85,8 +92,4 @@ class InferenceEngine:
             "artifact": artifact_to_dict(artifact),
             "signalQuality": quality,
             "psd": {"freqs": freqs.tolist(), "values": psd.tolist()},
-            "waveform": {
-                "raw": x.tolist(),
-                "filtered": filtered.tolist(),
-            },
         }

@@ -220,7 +220,9 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 .pill-warn { background: #422006; color: var(--warn); }
 .pill-sim { background: #78350f; color: #fde68a; }
 .pill-rec { background: #7f1d1d; color: #fca5a5; animation: pulse 1.5s infinite; }
-.pill-buzzer { background: #7c2d12; color: #fed7aa; animation: pulse 0.8s infinite; }
+.pill-buzzer { background: #7c2d12; color: #fed7aa; }
+.pill-buzzer.alarm { animation: pulse 0.8s infinite; }
+.pill-buzzer-cue { background: #1e3a5f; color: #bfdbfe; }
 @keyframes pulse { 50% { opacity: 0.7; } }
 
 /* Buzzer & LED panel */
@@ -631,6 +633,14 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 
 /* Model page */
 .model-page { max-width: 1200px; }
+.model-dataset-card { margin-bottom: 1rem; }
+.model-dataset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+.model-dataset-select { flex: 1 1 280px; min-width: 0; }
 .model-library-card { margin-bottom: 1rem; }
 .session-pick-list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
 .session-pick-btn {
@@ -788,6 +798,9 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 .compare-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
 .compare-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .compare-pane { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; min-height: 280px; }
+.compare-dataset-picker.inset { margin: 0.5rem 0 0.75rem; padding: 0.75rem; background: rgba(15, 23, 42, 0.35); border-radius: 8px; }
+.compare-dataset-meta { margin: 0.25rem 0 0.75rem; font-size: 0.85rem; }
+.compare-pane-actions { margin-bottom: 0.75rem; }
 .compare-pane h2 { margin: 0 0 0.25rem; font-size: 1.1rem; }
 .pane-meta { font-size: 0.82rem; color: var(--text-muted); margin: 0 0 0.75rem; }
 .compare-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem; margin-bottom: 1rem; }
