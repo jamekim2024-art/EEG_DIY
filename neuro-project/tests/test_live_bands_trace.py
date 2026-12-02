@@ -35,15 +35,19 @@ def test_minmax_decimation_keeps_short_peak():
     assert out["time_s"] == sorted(out["time_s"])
 
 
-def test_bands_status_flags_firmware_fallback():
+def test_bands_status_live_and_held():
     from types import SimpleNamespace
 
     from backend.app.service import NeuroRuntime
 
     rt = NeuroRuntime()
     payload = {"bands": {k: {"absolute": 1.0, "relative": 0.2} for k in BANDS}, "bands_reliable": True}
-    assert rt._finalize_analysis_payload(payload)["bands_status"] == "live"
+    live = rt._finalize_analysis_payload(payload)
+    assert live["bands_status"] == "live"
+    assert live["bands"]["alpha"]["relative"] == pytest.approx(0.2)
     rt.source = SimpleNamespace(stats=SimpleNamespace(fallback_mode=True), connected=True)
-    assert rt._finalize_analysis_payload(payload)["bands_status"] == "fallback"
+    still_live = rt._finalize_analysis_payload(payload)
+    assert still_live["bands_status"] == "live"
+    assert still_live["bands"]["alpha"]["relative"] == pytest.approx(0.2)
     rt.source = None
     assert rt._finalize_analysis_payload({"bands": {}, "bands_reliable": False})["bands_status"] == "held"

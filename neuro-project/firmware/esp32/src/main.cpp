@@ -21,6 +21,10 @@ static const uint32_t SAMPLE_RATE_HZ = 500;
 static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
 static const uint32_t HEARTBEAT_INTERVAL_MS = 5000;
 static const uint32_t I2C_HZ = 100000UL;
+static const uint32_t I2C_HZ_SLOW = 50000UL;
+static const uint32_t I2C_POWER_UP_MS = 250;
+// Uncomment if NPN base has external 10 kΩ to GND (otherwise firmware holds GPIO26 low at boot).
+// #define BUZZER_USE_EXTERNAL_BASE_PULLUP
 static const uint32_t LEAD_OFF_BEEP_MS = 180;
 static const uint32_t LABEL_CUE_BEEP_MS = 250;
 
@@ -35,7 +39,7 @@ static uint32_t nextSampleUs = 0;
 static uint32_t lastHeartbeatMs = 0;
 static uint32_t sampleCount = 0;
 static bool acquisitionEnabled = false;
-static bool adsFallbackMode = false;
+static bool adsReady = false;
 static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
 static bool leadOffLatched = false;
@@ -44,6 +48,9 @@ static uint32_t leadLowSinceMs = 0;
 static const uint32_t LEAD_DEBOUNCE_MS = 250;
 static const uint32_t LEAD_RELEASE_DEBOUNCE_MS = 400;
 static bool lastEmittedLeadOff = false;
+static bool bootAdsRetryDone = false;
+static uint32_t bootMs = 0;
+static uint32_t i2cClockHz = I2C_HZ;
 static String hostLineBuf;
 
 static void diag(const char *msg) {
@@ -57,6 +64,15 @@ static void setStatusLED(bool on) {
 
 static void setBuzzer(bool on) {
   digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+}
+
+static void initBuzzerGpio() {
+#ifndef BUZZER_USE_EXTERNAL_BASE_PULLUP
+  pinMode(PIN_BUZZER, INPUT_PULLDOWN);
+  digitalWrite(PIN_BUZZER, LOW);
+#endif
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, LOW);
 }
 
 static void printHexAddr(uint8_t addr) {
@@ -88,17 +104,26 @@ static void i2cBusRecover(int sda, int scl) {
   pinMode(scl, INPUT_PULLUP);
 }
 
-static void startI2C(int sda, int scl) {
+static void startI2C(int sda, int scl, uint32_t hz) {
   pinSda = sda;
   pinScl = scl;
+  i2cClockHz = hz;
   i2cBusRecover(sda, scl);
   delay(10);
-  Wire.begin(sda, scl, I2C_HZ);
+  Wire.begin(sda, scl, hz);
   Wire.setTimeOut(100);
-  delay(80);
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, INPUT_PULLUP);
+  delay(I2C_POWER_UP_MS);
+  Serial.print(F("# i2c_pins sda=GPIO"));
+  Serial.print(pinSda);
+  Serial.print(F(" scl=GPIO"));
+  Serial.print(pinScl);
+  Serial.print(F(" hz="));
+  Serial.println(hz);
 }
 
-static void scanI2C() {
+static uint8_t scanI2C() {
   Serial.print(F("# I2C scan begin SDA=GPIO"));
   Serial.print(pinSda);
   Serial.print(F(" SCL=GPIO"));
@@ -113,6 +138,8 @@ static void scanI2C() {
       found++;
     }
   }
+  Serial.print(F("# i2c_last_scan count="));
+  Serial.println(found);
   if (found == 0) {
     diag("I2C scan: no devices — check VDD=3.3V, GND, SDA/SCL, ADDR");
   } else {
@@ -120,6 +147,7 @@ static void scanI2C() {
     Serial.print(found);
     Serial.println(F(" device(s) found"));
   }
+  return found;
 }
 
 static bool tryBeginAds(uint8_t addr) {
@@ -154,11 +182,17 @@ static bool probeAdsOnCurrentBus() {
 
 static bool initAds1015() {
   const int maps[][2] = {{PIN_SDA, PIN_SCL}, {PIN_SCL, PIN_SDA}};
+  const uint32_t clocks[] = {I2C_HZ, I2C_HZ_SLOW};
   for (uint8_t m = 0; m < 2; m++) {
-    startI2C(maps[m][0], maps[m][1]);
-    scanI2C();
-    if (probeAdsOnCurrentBus()) {
-      return true;
+    for (uint8_t c = 0; c < sizeof(clocks) / sizeof(clocks[0]); c++) {
+      startI2C(maps[m][0], maps[m][1], clocks[c]);
+      const uint8_t found = scanI2C();
+      if (probeAdsOnCurrentBus()) {
+        return true;
+      }
+      if (found > 0) {
+        diag("I2C device(s) seen but ADS1015 begin failed — check ADDR and wiring");
+      }
     }
     if (m == 0) {
       diag("No ADS1015 on GPIO21/22 — retrying swapped SDA/SCL");
@@ -167,19 +201,8 @@ static bool initAds1015() {
   return false;
 }
 
-static void startFallbackMode() {
-  adsFallbackMode = true;
-  diag("mode=fallback");
-  diag("ADS1015 not found — FALLBACK: synthetic waveform @ 500 Hz");
-  diag("Lead-off, LED, buzzer still work (GPIO32/33). Fix I2C when ready.");
-  diag("Power: ADS1015 VDD must be ESP32 3.3V (not 5V). ADDR -> GND.");
-}
-
-static void fallbackSample(int16_t *rawOut, float *voltOut) {
-  const float t = sampleCount / (float)SAMPLE_RATE_HZ;
-  const float v = 1.65f + 160e-6f * sinf(2.0f * PI * 10.0f * t);
-  *voltOut = v;
-  *rawOut = (int16_t)(v * 2048.0f);
+static void adsMissingHint() {
+  diag("ADS1015 not found — no samples until I2C OK (VDD 3.3V, ADDR GND, SDA 21, SCL 22)");
 }
 
 static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool leadOff) {
@@ -266,9 +289,8 @@ static void pollHostCommands() {
 
 static void emitStatusHeartbeat() {
   Serial.print(F("# status ads="));
-  Serial.print(adsFallbackMode ? 0 : 1);
-  Serial.print(F(" fallback="));
-  Serial.print(adsFallbackMode ? 1 : 0);
+  Serial.print(adsReady ? 1 : 0);
+  Serial.print(F(" fallback=0"));
   Serial.print(F(" lead="));
   Serial.println(lastEmittedLeadOff ? 1 : 0);
 }
@@ -288,6 +310,7 @@ static void updateLeadFeedback(bool leadOff) {
 }
 
 void setup() {
+  initBuzzerGpio();
   Serial.begin(115200);
   delay(1000);
 
@@ -296,7 +319,6 @@ void setup() {
   pinMode(PIN_AD8232_SDN, OUTPUT);
   digitalWrite(PIN_AD8232_SDN, HIGH);
   pinMode(PIN_LED, OUTPUT);
-  pinMode(PIN_BUZZER, OUTPUT);
   setStatusLED(false);
   setBuzzer(false);
 
@@ -306,11 +328,10 @@ void setup() {
 
   delay(150);
 
-  if (initAds1015()) {
-    adsFallbackMode = false;
-  } else {
-    startI2C(PIN_SDA, PIN_SCL);
-    startFallbackMode();
+  adsReady = initAds1015();
+  if (!adsReady) {
+    startI2C(PIN_SDA, PIN_SCL, I2C_HZ);
+    adsMissingHint();
   }
 
   diag("Sample rate target: 500 Hz (ADS1015 conversion 1600 SPS)");
@@ -320,6 +341,7 @@ void setup() {
   setStatusLED(true);
   nextSampleUs = micros();
   lastHeartbeatMs = millis();
+  bootMs = millis();
 }
 
 void loop() {
@@ -328,24 +350,28 @@ void loop() {
   pollHostCommands();
   tickBuzzer();
 
+  if (!adsReady && !bootAdsRetryDone && (millis() - bootMs) >= 2000) {
+    bootAdsRetryDone = true;
+    adsReady = initAds1015();
+    if (adsReady) {
+      diag("ADS1015 recovered — switching to real ADC (boot retry)");
+      diag("mode=ads");
+    }
+  }
+
   const uint32_t nowUs = micros();
   if ((int32_t)(nowUs - nextSampleUs) >= 0) {
     const bool leadOff = readLeadOffDebounced();
     lastEmittedLeadOff = leadOff;
 
-    int16_t raw;
-    float voltage;
-    if (adsFallbackMode) {
-      fallbackSample(&raw, &voltage);
-    } else {
-      raw = ads.readADC_SingleEnded(0);
-      voltage = ads.computeVolts(raw);
+    if (adsReady) {
+      const int16_t raw = ads.readADC_SingleEnded(0);
+      const float voltage = ads.computeVolts(raw);
+      emitSample(nowUs, raw, voltage, leadOff);
+      sampleCount++;
     }
 
-    emitSample(nowUs, raw, voltage, leadOff);
     updateLeadFeedback(leadOff);
-
-    sampleCount++;
     nextSampleUs += SAMPLE_INTERVAL_US;
     if ((int32_t)(nowUs - nextSampleUs) > (int32_t)(SAMPLE_INTERVAL_US * 4)) {
       nextSampleUs = nowUs + SAMPLE_INTERVAL_US;
@@ -357,15 +383,14 @@ void loop() {
     lastHeartbeatMs = nowMs;
     Serial.print(F("# heartbeat samples="));
     Serial.print(sampleCount);
-    if (adsFallbackMode) {
-      Serial.println(F(" mode=fallback"));
-      emitStatusHeartbeat();
+    if (!adsReady) {
+      Serial.println(F(" mode=waiting_ads"));
       if (initAds1015()) {
-        adsFallbackMode = false;
+        adsReady = true;
         diag("ADS1015 recovered — switching to real ADC");
         diag("mode=ads");
       } else {
-        startI2C(PIN_SDA, PIN_SCL);
+        startI2C(PIN_SDA, PIN_SCL, i2cClockHz);
       }
     } else {
       Serial.print(F(" mode=ads addr=0x"));

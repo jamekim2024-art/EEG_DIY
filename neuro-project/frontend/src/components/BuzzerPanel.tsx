@@ -89,7 +89,11 @@ export function BuzzerPanel({ status, simulation }: Props) {
 
       <p className="hint rule-hint">
         Rule: <strong>Buzzer ON + LED OFF</strong> = electrodes disconnected.{" "}
-        <strong>Buzzer OFF + LED ON</strong> = ready to record.
+        <strong>Buzzer OFF + LED ON</strong> = ready to record. Silent with good leads is normal.
+      </p>
+      <p className="hint">
+        Wiring: GPIO26 → 1 kΩ → NPN base → collector to buzzer (−). Buzzer (+) to 3.3 V/5 V per module. An external{" "}
+        <strong>10 kΩ</strong> from base to GND is optional — firmware holds GPIO26 low at boot if omitted.
       </p>
     </div>
   );

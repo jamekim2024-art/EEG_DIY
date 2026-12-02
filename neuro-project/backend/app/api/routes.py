@@ -269,7 +269,15 @@ def connect_serial(req: ConnectRequest):
         runtime.connect_serial(req.port)
         port = runtime.source.port if hasattr(runtime.source, "port") else config.serial_port
         settings_store.update({"serial_port": port})
-        return {"ok": True, "port": port, "esp32_connected": True}
+        st = runtime.get_status()
+        return {
+            "ok": True,
+            "port": port,
+            "esp32_connected": True,
+            "ads1015_detected": st.get("ads1015_detected"),
+            "fallback_mode": st.get("fallback_mode"),
+            "i2c_diag": st.get("i2c_diag", ""),
+        }
     except Exception as exc:
         log.warning("Serial connect failed: %s", exc)
         raise to_http_error(exc, action="Serial connect") from exc

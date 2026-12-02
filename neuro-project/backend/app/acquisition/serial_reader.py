@@ -31,6 +31,7 @@ class SerialStats:
     dropped_estimate: int = 0
     lead_off_reported: Optional[bool] = None
     status_seen: bool = False
+    i2c_diag: str = ""
 
 
 class SerialADS1015Source(BaseSignalSource):
@@ -145,8 +146,12 @@ class SerialADS1015Source(BaseSignalSource):
                     diag = parse_firmware_diag(line)
                     if diag:
                         self.stats.status_seen = True
-                        self.stats.ads_detected = bool(diag["ads_detected"])
-                        self.stats.fallback_mode = bool(diag["fallback_mode"])
+                        if "i2c_diag" in diag:
+                            self.stats.i2c_diag = str(diag["i2c_diag"])
+                        if "ads_detected" in diag:
+                            self.stats.ads_detected = bool(diag["ads_detected"])
+                        if "fallback_mode" in diag:
+                            self.stats.fallback_mode = bool(diag["fallback_mode"])
                         if "lead_off" in diag:
                             reported = bool(diag["lead_off"])
                             now = time.time()

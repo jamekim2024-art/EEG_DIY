@@ -75,12 +75,6 @@ export function BandCards({
 
   return (
     <div className={`band-section band-status-${status}`}>
-      {status === "fallback" && (
-        <div className="band-status-banner warn-banner">
-          <strong>ADS1015 not detected</strong> — the ESP32 is streaming its built-in 10 Hz test sine, so these bars
-          read ~100 % alpha. This is <em>not</em> brain data: check the ADS1015 wiring (SDA 21, SCL 22, VDD 3.3 V).
-        </div>
-      )}
       {status === "held" && (
         <div className="band-status-banner">
           Paused — showing the last good values (leads off or not enough clean signal yet).
@@ -89,7 +83,7 @@ export function BandCards({
       {status === "warming_up" && (
         <div className="band-status-banner">Collecting signal — band powers appear after ~2 s.</div>
       )}
-      {status !== "fallback" && dominantMeta && dominant && dominant.rel > 0 && (
+      {dominantMeta && dominant && dominant.rel > 0 && (
         <p className="band-dominant">
           Dominant: <strong style={{ color: dominantMeta.color }}>{dominantMeta.label}</strong> (
           {Math.round(dominant.rel * 100)}%)
@@ -172,14 +166,12 @@ export function StatusPanel({
     { label: "ESP32", ok: Boolean(status.esp32_connected), text: status.esp32_connected ? "Connected" : "Not connected" },
     {
       label: "ADS1015",
-      ok: Boolean(status.ads1015_detected) || Boolean(status.fallback_mode) || adsChecking,
+      ok: Boolean(status.ads1015_detected) || adsChecking,
       text: status.ads1015_detected
         ? "Detected"
-        : status.fallback_mode
-          ? "Fallback (test mode)"
-          : adsChecking
-            ? "Checking…"
-            : "Not detected",
+        : adsChecking
+          ? "Checking…"
+          : "Not detected",
     },
     { label: "Sample rate", ok: true, text: `~${(status.sample_rate_hz as number) ?? 0} Hz` },
     { label: "Lead", ok: lead === "connected", text: lead },
@@ -188,12 +180,6 @@ export function StatusPanel({
 
   return (
     <div className="status-grid">
-      {Boolean(status.fallback_mode) && (
-        <div className="fallback-info">
-          <strong>Fallback test mode</strong> — ADS1015 not wired yet. You still get live charts, lead-off, LED, and
-          buzzer. Waveform is synthetic until I2C is fixed.
-        </div>
-      )}
       {rows.map((r) => (
         <div className={`status-item ${r.ok ? "ok-item" : "warn-item"}`} key={r.label}>
           <span className="status-label">{r.label}</span>
@@ -203,10 +189,9 @@ export function StatusPanel({
       {!status.ads1015_detected &&
         Boolean(status.esp32_connected) &&
         !simulation &&
-        !status.fallback_mode &&
         !adsChecking && (
         <div className="ads-help">
-          <strong>ADS1015 not detected</strong> — check:
+          <strong>ADS1015 not detected</strong> — no ADC samples until I2C is OK. Check:
           <ul>
             <li>VDD → ESP32 <strong>3.3 V</strong> pin — never 5 V</li>
             <li>GND → ESP32 GND (common with AD8232)</li>
@@ -214,6 +199,12 @@ export function StatusPanel({
             <li>ADDR → <strong>GND</strong> (address 0x48)</li>
             <li>Signal: AD8232 OUT → 1 kΩ → ADS1015 A0 (+ 10 nF to GND)</li>
           </ul>
+          {status.i2c_diag ? (
+            <p className="hint">
+              Last firmware I2C: <code>{String(status.i2c_diag)}</code>
+            </p>
+          ) : null}
+          {status.ads_recovery_hint ? <p className="hint muted">{String(status.ads_recovery_hint)}</p> : null}
         </div>
       )}
       <p className="safety">Educational research prototype. Not a medical device.</p>

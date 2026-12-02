@@ -389,27 +389,13 @@ class NeuroRuntime:
             self._last_display_bands = payload["bands"]
             status = "live"
         elif self._last_display_bands:
-            # Keep the last good values on screen, but say they are not current.
             payload["bands"] = dict(self._last_display_bands)
             status = "held"
         else:
             status = "warming_up"
-        if self._firmware_fallback():
-            # ESP32 couldn't find the ADS1015 and streams a built-in 10 Hz test sine:
-            # bands would read "100 % alpha", which is not brain data.
-            status = "fallback"
         payload["bands_status"] = status
         payload.pop("bands_reliable", None)
         return payload
-
-    def _firmware_fallback(self) -> bool:
-        stats = getattr(self.source, "stats", None)
-        return bool(
-            not self.demo_mode
-            and not self.playback_mode
-            and stats is not None
-            and getattr(stats, "fallback_mode", False)
-        )
 
     def _prime_analysis_from_buffer(self) -> None:
         seconds = self._analysis_window_seconds()
@@ -526,19 +512,16 @@ class NeuroRuntime:
         return False, None
 
     def _ads_status_label(self) -> tuple[bool, bool, str]:
-        """Returns (ads_detected, fallback_mode, ads_ui_state: ok|fallback|checking|missing)."""
+        """Returns (ads_detected, legacy_fallback_unused, ads_ui_state: ok|checking|missing)."""
         src = self.source
         stats = getattr(src, "stats", None)
         if self.demo_mode or self.playback_mode:
             return True, False, "ok"
         if not src or not getattr(src, "connected", False):
             return False, False, "checking"
-        fallback = bool(getattr(stats, "fallback_mode", False))
         ads = bool(getattr(stats, "ads_detected", False))
         received = getattr(stats, "received", 0) if stats else 0
         status_seen = bool(getattr(stats, "status_seen", False)) if stats else False
-        if fallback:
-            return False, True, "fallback"
         if ads or status_seen or received > 20:
             return True, False, "ok"
         return False, False, "checking"
@@ -548,15 +531,20 @@ class NeuroRuntime:
         connected = bool(src and src.connected)
         eff = self.buffer.effective_rate_hz()
         stats = getattr(src, "stats", None)
-        ads_ok, fallback, ads_state = self._ads_status_label()
+        ads_ok, _fallback_unused, ads_state = self._ads_status_label()
         lead = self._lead_status_string()
         hw = connected and not self.demo_mode and not self.playback_mode
         buzzer_active, buzzer_reason = self._buzzer_state(hw, lead)
+        i2c_diag = getattr(stats, "i2c_diag", "") if stats else ""
         return {
             "esp32_connected": hw,
-            "ads1015_detected": ads_ok and not fallback,
+            "ads1015_detected": ads_ok,
             "ads_checking": ads_state == "checking",
-            "fallback_mode": fallback and hw,
+            "fallback_mode": False,
+            "i2c_diag": i2c_diag,
+            "ads_recovery_hint":
+                "ADS1015: VDD 3.3V, GND, SDA GPIO21, SCL GPIO22, ADDR→GND (0x48). "
+                "Signal: AD8232 OUT → 1 kΩ → A0 (+ 10 nF to GND).",
             "sample_rate_hz": round(eff or config.sampling_rate, 1),
             "lead_status": lead,
             "buzzer_active": buzzer_active,

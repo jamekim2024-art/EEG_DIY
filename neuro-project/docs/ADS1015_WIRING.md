@@ -10,12 +10,12 @@ Educational prototype only — not a medical device.
 
 | ADS1015 pin | Connect to | Notes |
 |-------------|------------|--------|
-| **VDD** | ESP32 **GPIO19** (firmware 3.3V) or **3.3V** pin | Never 5 V on the ADS1015 |
+| **VDD** | ESP32 **3.3 V** pin | Never 5 V on the ADS1015 |
 | **GND** | ESP32 **GND** | Must share ground with ESP32, AD8232, LM358 |
 | **SDA** | ESP32 **GPIO21** | Do not swap with SCL |
 | **SCL** | ESP32 **GPIO22** | |
 | **ADDR** | **GND** | I2C address = **0x48** (firmware default) |
-| **A0** | LM358 **pin 1** (output) | Analog input from buffer |
+| **A0** | AD8232 **OUT** via **1 kΩ** (+ 10 nF to GND) | Primary path (revision 1) |
 | **A1, A2, A3** | *(leave unconnected)* | |
 
 ### Decoupling (recommended)

@@ -21,7 +21,7 @@ Use red for 3.3 V, black for GND, orange for 5 V, green for analog, blue for SDA
 | 3V3 | 0.47 µF capacitor, other leg GND | Near AD8232; positive to 3V3 if polarized |
 | GPIO25 | 330 Ω resistor, then LED anode | Cathode to GND |
 | GPIO26 | 1 kΩ resistor, then NPN base | Verify transistor pinout |
-| NPN base | 10 kΩ resistor, other leg GND | Keeps buzzer off at reset |
+| NPN base | 10 kΩ to GND (optional) | Recommended; current firmware also uses GPIO26 pulldown at boot |
 | NPN collector | Buzzer negative | Low-side switch |
 | Buzzer positive | Supply matching buzzer rating | **Active buzzer** (built-in oscillator): no flyback diode |
 | LM358 pin 8 | Regulated 5 V bench rail | Common ground with ESP32; do not feed 5 V to GPIO |

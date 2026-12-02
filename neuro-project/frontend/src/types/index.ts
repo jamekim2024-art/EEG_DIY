@@ -43,6 +43,8 @@ export type SystemStatus = {
   recording_label?: string;
   enabled_bands?: string[];
   compare_playback_active?: boolean;
+  i2c_diag?: string;
+  ads_recovery_hint?: string;
   experiment?: ExperimentState;
 };
 

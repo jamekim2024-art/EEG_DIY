@@ -38,16 +38,16 @@ def test_diag_ads_detected_boot():
     assert d == {"ads_detected": True, "fallback_mode": False}
 
 
-def test_diag_fallback_heartbeat():
-    d = parse_firmware_diag("# heartbeat samples=2500 mode=fallback")
-    assert d == {"ads_detected": False, "fallback_mode": True}
+def test_diag_waiting_ads_heartbeat():
+    d = parse_firmware_diag("# heartbeat samples=2500 mode=waiting_ads")
+    assert d == {"ads_detected": False, "fallback_mode": False}
 
 
 def test_diag_status_line():
     d = parse_firmware_diag("# status ads=1 fallback=0 lead=0")
     assert d == {"ads_detected": True, "fallback_mode": False, "lead_off": False}
-    d2 = parse_firmware_diag("# status ads=0 fallback=1 lead=1")
-    assert d2 == {"ads_detected": False, "fallback_mode": True, "lead_off": True}
+    d2 = parse_firmware_diag("# status ads=0 fallback=0 lead=1")
+    assert d2 == {"ads_detected": False, "fallback_mode": False, "lead_off": True}
 
 
 def test_diag_unrelated():
