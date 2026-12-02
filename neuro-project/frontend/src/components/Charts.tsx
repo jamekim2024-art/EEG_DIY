@@ -72,6 +72,18 @@ function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props)
     return v.toFixed(3);
   };
 
+  // Hooks must run every render — do not place useMemo below an early return.
+  const p2p = useMemo(() => {
+    if (!points.length) return 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of points) {
+      if (p.lo < lo) lo = p.lo;
+      if (p.hi > hi) hi = p.hi;
+    }
+    return Number.isFinite(lo) ? hi - lo : 0;
+  }, [points]);
+
   if (!points.length) {
     return (
       <div className="empty-chart">
@@ -88,16 +100,6 @@ function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props)
 
   const tMin = points[0].t;
   const tMax = points[points.length - 1].t;
-
-  const p2p = useMemo(() => {
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const p of points) {
-      if (p.lo < lo) lo = p.lo;
-      if (p.hi > hi) hi = p.hi;
-    }
-    return Number.isFinite(lo) ? hi - lo : 0;
-  }, [points]);
 
   return (
     <div className="chart-wrap hero-chart">

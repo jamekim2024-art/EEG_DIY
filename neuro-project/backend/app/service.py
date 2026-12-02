@@ -188,6 +188,15 @@ class NeuroRuntime:
             t.daemon = True
             t.start()
 
+    def hold_buzzer_test(self, seconds: float = 3.0) -> None:
+        """Continuous GPIO26 HIGH for wiring checks (meter should read ~3.3 V)."""
+        self._cue_count += 1
+        self._cue_buzzer_until = time.time() + max(0.5, seconds)
+        src = self._hardware_source()
+        if src is None:
+            return
+        src.send_command("# cmd buzzhold")
+
     # ---- guided experiments -------------------------------------------------
 
     def start_experiment(self, protocol: str, participant_alias: str = "anonymous") -> Dict:
@@ -474,13 +483,17 @@ class NeuroRuntime:
                     log.warning("analysis loop iteration failed", exc_info=True)
             self._stop.wait(interval)
 
+    def _firmware_fallback(self) -> bool:
+        stats = getattr(self.source, "stats", None)
+        return bool(stats and getattr(stats, "fallback_mode", False))
+
     def _effective_lead_off(self) -> bool:
-        if not self.buffer.has_samples():
-            stats = getattr(self.source, "stats", None)
-            if stats and stats.status_seen and stats.lead_off_reported is not None:
-                return bool(stats.lead_off_reported)
-            return False
-        return self.buffer.lead_off_majority(seconds=0.75, threshold=0.55)
+        stats = getattr(self.source, "stats", None)
+        if self.buffer.size() >= 10:
+            return self.buffer.lead_off_majority(seconds=0.15, threshold=0.45)
+        if stats and stats.status_seen and stats.lead_off_reported is not None:
+            return bool(stats.lead_off_reported)
+        return False
 
     def _raw_lead_status(self) -> str:
         stats = getattr(self.source, "stats", None)
@@ -506,7 +519,7 @@ class NeuroRuntime:
         if raw != self._lead_candidate:
             self._lead_candidate = raw
             self._lead_candidate_since = now
-        elif now - self._lead_candidate_since >= 0.5:
+        elif now - self._lead_candidate_since >= 0.08:
             self._stable_lead_status = raw
         return self._stable_lead_status
 
@@ -519,18 +532,23 @@ class NeuroRuntime:
         return False, None
 
     def _ads_status_label(self) -> tuple[bool, bool, str]:
-        """Returns (ads_detected, legacy_fallback_unused, ads_ui_state: ok|checking|missing)."""
+        """Returns (ads_detected, fallback_mode, ads_ui_state: ok|checking|missing|fallback)."""
         src = self.source
         stats = getattr(src, "stats", None)
         if self.demo_mode or self.playback_mode:
             return True, False, "ok"
         if not src or not getattr(src, "connected", False):
             return False, False, "checking"
+        fb = bool(getattr(stats, "fallback_mode", False))
         ads = bool(getattr(stats, "ads_detected", False))
         received = getattr(stats, "received", 0) if stats else 0
         status_seen = bool(getattr(stats, "status_seen", False)) if stats else False
-        if ads or status_seen or received > 20:
+        if fb:
+            return False, True, "fallback"
+        if ads or received > 20:
             return True, False, "ok"
+        if status_seen:
+            return False, False, "checking"
         return False, False, "checking"
 
     def get_status(self) -> Dict:
@@ -538,7 +556,7 @@ class NeuroRuntime:
         connected = bool(src and src.connected)
         eff = self.buffer.effective_rate_hz()
         stats = getattr(src, "stats", None)
-        ads_ok, _fallback_unused, ads_state = self._ads_status_label()
+        ads_ok, fallback, ads_state = self._ads_status_label()
         lead = self._lead_status_string()
         hw = connected and not self.demo_mode and not self.playback_mode
         buzzer_active, buzzer_reason = self._buzzer_state(hw, lead)
@@ -547,7 +565,7 @@ class NeuroRuntime:
             "esp32_connected": hw,
             "ads1015_detected": ads_ok,
             "ads_checking": ads_state == "checking",
-            "fallback_mode": False,
+            "fallback_mode": fallback,
             "i2c_diag": i2c_diag,
             "ads_recovery_hint":
                 "ADS1015: VDD 3.3V, GND, SDA GPIO21, SCL GPIO22, ADDR→GND (0x48). "

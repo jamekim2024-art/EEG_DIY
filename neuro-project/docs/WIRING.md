@@ -20,11 +20,25 @@ Optional LM358 buffer is **not** connected to A0 in the primary path.
 | GPIO33 | AD8232 LO− |
 | GPIO27 | AD8232 SDN (HIGH = sensor enabled) |
 | GPIO25 | LED anode via 330 Ω (cathode GND) |
-| GPIO26 | NPN base via **470 Ω** (or 1 kΩ; smaller = louder) |
+| GPIO26 | Buzzer NPN base via 1 kΩ (see below) |
 
-NPN: emitter GND, collector to buzzer (−). Base 10 kΩ to GND is **optional** (firmware holds GPIO26 low at boot).
+### Active buzzer + NPN (default firmware = DC drive)
 
-**Active buzzer** only; no flyback diode. Wire buzzer **(+)** to **5 V** (ESP32 **VIN / USB 5 V** rail with common GND) if the module is rated 5 V — 3.3 V on many modules is very quiet or silent. On boot the firmware plays a short self-test beep; lead-off holds the buzzer **on** until contact returns.
+```
+ESP32 3.3V (or 5V) ──► buzzer (+)
+buzzer (−)         ──► NPN collector  (side pin)
+NPN emitter        ──► ESP32 GND
+GPIO26 ── 1 kΩ ──► NPN base (middle pin)
+NPN base ── 10 kΩ ──► GND   (optional)
+```
+
+**Common mistake (silent):** collector to GND and emitter to buzzer (−). That is backwards — the load must be on the **collector**, emitter on **GND**.
+
+**If it only beeps when you touch the 1 kΩ (base) to buzzer (−):** the NPN+buzzer are OK. The other end of the 1 kΩ is not on **GPIO26**, or that pin is not HIGH. Connect 1 kΩ → pin silk **26 / D26**. During **Test buzzer**, GPIO26 should measure ~3.3 V for ~3 s.
+
+**Quick bench check:** temporarily take the 1 kΩ off GPIO26 and touch that free end to **3.3 V**. Continuous beep = hardware OK; silence = still a collector/emitter or buzzer supply problem.
+
+Passive piezo only (no NPN): GPIO26 → piezo → GND, and rebuild with `-DBUZZER_DRIVE_DC=0` for a 2700 Hz tone.
 
 **ADS1015 signal (direct path):** AD8232 OUT → 1 kΩ → A0, with 10 nF (103) from A0 to GND.
 

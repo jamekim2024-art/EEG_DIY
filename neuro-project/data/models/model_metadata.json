@@ -1,9 +1,27 @@
 {
   "model_type": "extra_trees",
-  "training_date": "2026-12-02T08:53:45.611098+00:00",
+  "training_date": "2026-12-02T16:58:01.808205+00:00",
   "data_source": "recordings",
   "session_ids": [
-    "95d5310e9006"
+    "21e19841029f",
+    "28d9257598b3",
+    "30cedf947240",
+    "4a87811d30e9",
+    "62d4e840fc46",
+    "724c779448d3",
+    "8ee1bfc5e7dd",
+    "95d5310e9006",
+    "a225054e72dd",
+    "ab488c21956c",
+    "b0a475b7505e",
+    "c640c387607d",
+    "e0f430b49092",
+    "fba7594a062b",
+    "3f6574268962",
+    "52759f011827",
+    "_test_playback",
+    "df31f0bcbe4a",
+    "testlabel01"
   ],
   "feature_schema_version": 3,
   "feature_list": [
@@ -48,7 +66,7 @@
   },
   "window_duration": 2.0,
   "window_step": 0.5,
-  "training_seconds": 4.87,
+  "training_seconds": 12.09,
   "previous_balanced_accuracy_cv": 0.44886284949274663,
   "validation_metrics": {
     "balanced_accuracy_cv": 0.44886284949274663,

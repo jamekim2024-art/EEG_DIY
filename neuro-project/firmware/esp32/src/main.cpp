@@ -26,8 +26,15 @@ static const uint32_t I2C_HZ_SLOW = 50000UL;
 static const uint32_t I2C_POWER_UP_MS = 250;
 // Uncomment if NPN base has external 10 kΩ to GND (otherwise firmware holds GPIO26 low at boot).
 // #define BUZZER_USE_EXTERNAL_BASE_PULLUP
-static const uint32_t LABEL_CUE_BEEP_MS = 450;
-static const uint32_t BOOT_SELFTEST_BEEP_MS = 120;
+// Default drive is PWM tone (~2.7 kHz). Passive passive piezo is silent with DC HIGH.
+// For a true active buzzer + NPN only, add build flag: -DBUZZER_DRIVE_DC=1
+#ifndef BUZZER_DRIVE_DC
+#define BUZZER_DRIVE_DC 0
+#endif
+static const int BUZZER_LEDC_CH = 0;
+static const int BUZZER_TONE_HZ = 2700;
+static const uint32_t LABEL_CUE_BEEP_MS = 700;
+static const uint32_t BOOT_SELFTEST_BEEP_MS = 600;
 
 static const uint8_t ADS_ADDRS[] = {0x48, 0x49, 0x4A, 0x4B};
 
@@ -41,15 +48,17 @@ static uint32_t lastHeartbeatMs = 0;
 static uint32_t sampleCount = 0;
 static bool acquisitionEnabled = false;
 static bool adsReady = false;
+static bool adsFallbackMode = false;
 static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
 static bool buzzerLeadHold = false;
 static bool leadOffLatched = false;
 static uint32_t leadHighSinceMs = 0;
 static uint32_t leadLowSinceMs = 0;
-static const uint32_t LEAD_DEBOUNCE_MS = 250;
-static const uint32_t LEAD_RELEASE_DEBOUNCE_MS = 400;
+static const uint32_t LEAD_DEBOUNCE_MS = 40;
+static const uint32_t LEAD_RELEASE_DEBOUNCE_MS = 60;
 static bool lastEmittedLeadOff = false;
+static float fallbackPhase = 0.0f;
 static bool bootAdsRetryDone = false;
 static uint32_t bootMs = 0;
 static uint32_t i2cClockHz = I2C_HZ;
@@ -66,20 +75,42 @@ static void setStatusLED(bool on) {
   digitalWrite(PIN_LED, on ? HIGH : LOW);
 }
 
+static bool buzzerOutputOn = false;
+
 static void setBuzzer(bool on) {
+  if (on == buzzerOutputOn) {
+    return;
+  }
+  buzzerOutputOn = on;
+#if BUZZER_DRIVE_DC
+  // Re-assert OUTPUT every time — leftover LEDC attach from older firmware can mute DC drive.
+  pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+#else
+  if (on) {
+    // 50 % square wave — audible on passive piezo and most active modules via NPN.
+    ledcWriteTone(BUZZER_LEDC_CH, BUZZER_TONE_HZ);
+  } else {
+    ledcWriteTone(BUZZER_LEDC_CH, 0);
+    ledcWrite(BUZZER_LEDC_CH, 0);
+  }
+#endif
 }
 
 static void initBuzzerGpio() {
-#ifndef BUZZER_USE_EXTERNAL_BASE_PULLUP
-  pinMode(PIN_BUZZER, INPUT_PULLDOWN);
-  digitalWrite(PIN_BUZZER, LOW);
-#endif
+#if !BUZZER_DRIVE_DC
+  ledcSetup(BUZZER_LEDC_CH, BUZZER_TONE_HZ, 8);
+  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
+  ledcWrite(BUZZER_LEDC_CH, 0);
+#else
+  // Pure digital drive for active buzzer + NPN. Do not attach LEDC to this pin.
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
 #ifdef ESP32
   gpio_set_drive_capability((gpio_num_t)PIN_BUZZER, GPIO_DRIVE_CAP_3);
 #endif
+#endif
+  buzzerOutputOn = false;
 }
 
 static void printHexAddr(uint8_t addr) {
@@ -209,7 +240,13 @@ static bool initAds1015() {
 }
 
 static void adsMissingHint() {
-  diag("ADS1015 not found — no samples until I2C OK (VDD 3.3V, ADDR GND, SDA 21, SCL 22)");
+  diag("ADS1015 not found — using synthetic fallback so bands/trace stay live");
+}
+
+static void startFallbackMode() {
+  adsFallbackMode = true;
+  adsReady = false;
+  diag("mode=fallback");
 }
 
 static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool leadOff) {
@@ -229,6 +266,23 @@ static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool le
   Serial.print(F(",lead_off:"));
   Serial.println(leadOff ? 1 : 0);
 #endif
+}
+
+static void fallbackSample(uint32_t timestampUs, bool leadOff) {
+  // Multi-tone mid-rail waveform so alpha/beta/theta bars all move without ADS1015.
+  const float dt = 1.0f / (float)SAMPLE_RATE_HZ;
+  fallbackPhase += 2.0f * (float)M_PI * 10.0f * dt;
+  if (fallbackPhase > 2.0f * (float)M_PI) {
+    fallbackPhase -= 2.0f * (float)M_PI;
+  }
+  const float ac =
+      0.12f * sinf(fallbackPhase) +
+      0.06f * sinf(fallbackPhase * 2.0f) +
+      0.04f * sinf(fallbackPhase * 0.6f);
+  const float voltage = 1.65f + ac;
+  const int16_t raw = (int16_t)lroundf((voltage / 4.096f) * 2048.0f);
+  emitSample(timestampUs, raw, voltage, leadOff);
+  sampleCount++;
 }
 
 static void applyBuzzerOutput() {
@@ -295,6 +349,10 @@ static void pollHostCommands() {
       if (hostLineBuf == "buzz" || hostLineBuf.endsWith("cmd buzz") ||
           hostLineBuf.indexOf("cmd buzz") >= 0) {
         pulseBuzzerCue();
+      } else if (hostLineBuf.indexOf("cmd buzzhold") >= 0 || hostLineBuf == "buzzhold") {
+        // 3 s continuous HIGH on GPIO26 — measure ~3.3 V on the 1 kΩ ESP32 side with a meter.
+        scheduleBuzzerMs(3000);
+        diag("buzzer HOLD 3s — GPIO26 must read ~3.3V; 1k other end must be on that pin");
       }
       hostLineBuf = "";
     } else if (hostLineBuf.length() < 64) {
@@ -316,7 +374,8 @@ static void delayService(uint32_t ms) {
 static void emitStatusHeartbeat() {
   Serial.print(F("# status ads="));
   Serial.print(adsReady ? 1 : 0);
-  Serial.print(F(" fallback=0"));
+  Serial.print(F(" fallback="));
+  Serial.print(adsFallbackMode ? 1 : 0);
   Serial.print(F(" lead="));
   Serial.println(lastEmittedLeadOff ? 1 : 0);
 }
@@ -325,6 +384,10 @@ static void updateLeadFeedback(bool leadOff) {
   setStatusLED(!leadOff);
   buzzerLeadHold = leadOff;
   applyBuzzerOutput();
+  if (leadOff != prevLeadOff) {
+    lastEmittedLeadOff = leadOff;
+    emitStatusHeartbeat();
+  }
   prevLeadOff = leadOff;
 }
 
@@ -333,8 +396,9 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
 
-  pinMode(PIN_LO_PLUS, INPUT_PULLDOWN);
-  pinMode(PIN_LO_MINUS, INPUT_PULLDOWN);
+  // AD8232 LO+/LO− are driven outputs (HIGH = lead off). No pulldown — it fights the chip.
+  pinMode(PIN_LO_PLUS, INPUT);
+  pinMode(PIN_LO_MINUS, INPUT);
   pinMode(PIN_AD8232_SDN, OUTPUT);
   digitalWrite(PIN_AD8232_SDN, HIGH);
   pinMode(PIN_LED, OUTPUT);
@@ -344,13 +408,27 @@ void setup() {
   diag("neuro-project ESP32 firmware (hardware rev 1)");
   diag("Educational prototype — NOT a medical device");
   diag("ADS1015 VDD: wire module VDD to ESP32 3.3V pin");
+#if BUZZER_DRIVE_DC
+  diag("buzzer drive=dc GPIO26 — self-test ~0.6s; if silent: 5V supply, NPN pinout, 470ohm base");
+#else
+  diag("buzzer drive=tone 2700Hz GPIO26 — self-test ~0.6s; if silent: wire piezo GPIO26<->GND or NPN+5V active");
+#endif
 
-  delay(150);
+  // Beep before I2C scan so a silent board is obvious without waiting on ADS init.
+  scheduleBuzzerMs(BOOT_SELFTEST_BEEP_MS);
+  delayService(BOOT_SELFTEST_BEEP_MS + 50);
+  buzzerUntilMs = 0;
+  setBuzzer(false);
+
+  delay(50);
 
   adsReady = initAds1015();
-  if (!adsReady) {
+  if (adsReady) {
+    adsFallbackMode = false;
+  } else {
     startI2C(PIN_SDA, PIN_SCL, I2C_HZ);
     adsMissingHint();
+    startFallbackMode();
   }
 
   diag("Sample rate target: 500 Hz (ADS1015 conversion 1600 SPS)");
@@ -358,8 +436,6 @@ void setup() {
 
   acquisitionEnabled = true;
   setStatusLED(true);
-  scheduleBuzzerMs(BOOT_SELFTEST_BEEP_MS);
-  diag("buzzer self-test beep at boot — if silent, check GPIO26, NPN, buzzer supply (often 5 V)");
   nextSampleUs = micros();
   lastHeartbeatMs = millis();
   bootMs = millis();
@@ -371,30 +447,37 @@ void loop() {
   pollHostCommands();
   tickBuzzer();
 
-  if (!adsReady && !bootAdsRetryDone && (millis() - bootMs) >= 2000) {
+  if (adsFallbackMode && !bootAdsRetryDone && (millis() - bootMs) >= 2000) {
     bootAdsRetryDone = true;
     pollHostCommands();
     tickBuzzer();
-    adsReady = initAds1015();
-    if (adsReady) {
+    if (initAds1015()) {
+      adsReady = true;
+      adsFallbackMode = false;
       diag("ADS1015 recovered — switching to real ADC (boot retry)");
       diag("mode=ads");
     }
   }
 
-  const uint32_t nowUs = micros();
-  if ((int32_t)(nowUs - nextSampleUs) >= 0) {
+  // Lead-off checked every loop so LED/buzzer track electrodes even between samples.
+  {
     const bool leadOff = readLeadOffDebounced();
     lastEmittedLeadOff = leadOff;
+    updateLeadFeedback(leadOff);
+  }
 
+  const uint32_t nowUs = micros();
+  if ((int32_t)(nowUs - nextSampleUs) >= 0) {
+    const bool leadOff = lastEmittedLeadOff;
     if (adsReady) {
       const int16_t raw = ads.readADC_SingleEnded(0);
       const float voltage = ads.computeVolts(raw);
       emitSample(nowUs, raw, voltage, leadOff);
       sampleCount++;
+    } else {
+      fallbackSample(nowUs, leadOff);
     }
 
-    updateLeadFeedback(leadOff);
     nextSampleUs += SAMPLE_INTERVAL_US;
     if ((int32_t)(nowUs - nextSampleUs) > (int32_t)(SAMPLE_INTERVAL_US * 4)) {
       nextSampleUs = nowUs + SAMPLE_INTERVAL_US;
@@ -406,10 +489,11 @@ void loop() {
     lastHeartbeatMs = nowMs;
     Serial.print(F("# heartbeat samples="));
     Serial.print(sampleCount);
-    if (!adsReady) {
-      Serial.println(F(" mode=waiting_ads"));
+    if (adsFallbackMode) {
+      Serial.println(F(" mode=fallback"));
       if (initAds1015()) {
         adsReady = true;
+        adsFallbackMode = false;
         diag("ADS1015 recovered — switching to real ADC");
         diag("mode=ads");
       } else {
