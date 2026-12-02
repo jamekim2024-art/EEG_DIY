@@ -55,13 +55,15 @@ def parse_firmware_diag(line: str) -> Optional[dict]:
     )
     if ads_ok:
         return {"ads_detected": True, "fallback_mode": False}
+    if "mode=fallback" in lower:
+        return {"ads_detected": False, "fallback_mode": True}
     ads_missing = (
         "mode=waiting_ads" in lower
         or "ads1015 not found" in lower
-        or ("fallback=1" in lower and "status" in lower)
+        or "using synthetic fallback" in lower
     )
     if ads_missing:
-        return {"ads_detected": False, "fallback_mode": False}
+        return {"ads_detected": False, "fallback_mode": True}
     if "i2c_pins" in lower or "i2c_last_scan" in lower or "i2c scan" in lower or "i2c device at" in lower:
         return {"i2c_diag": text.lstrip("#").strip()}
     return None

@@ -83,8 +83,10 @@ class InferenceEngine:
         # startup transient that leaks into delta/theta on every update.
         filtered = preprocess_signal(x, realtime=x.size < max(64, int(fs)), fs=fs)
         min_samples = max(256, int(config.sampling_rate * 1.5))
-        blocking = artifact.artifact_type in ("lead_off", "clipping", "movement", "unknown")
-        bands_reliable = not lead_off and not blocking and x.size >= min_samples
+        # Keep band powers live during brief lead-off / movement so the UI does not freeze;
+        # clipping still blocks (ADC rails make relative bands meaningless).
+        blocking = artifact.artifact_type in ("clipping",)
+        bands_reliable = not blocking and x.size >= min_samples
         if bands_reliable:
             freqs, psd = calculate_psd(filtered, fs=fs)
             bands = calculate_band_powers(freqs, psd)

@@ -77,13 +77,9 @@ export function BandCards({
     <div className={`band-section band-status-${status}`}>
       {status === "held" && (
         <div className="band-status-banner">
-          {data.bands_note === "lead_off"
-            ? "Paused — leads off. Showing the last clean band powers."
-            : data.bands_note === "movement"
-              ? "Paused — movement artifact. Hold still; last clean powers are shown."
-              : data.bands_note === "clipping"
-                ? "Paused — signal is clipping the ADC rails."
-                : "Paused — showing the last good values until the trace is clean again."}
+          {data.bands_note === "clipping"
+            ? "Paused — signal is clipping the ADC rails."
+            : "Paused — showing the last good values until enough clean signal arrives."}
         </div>
       )}
       {status === "warming_up" && (
