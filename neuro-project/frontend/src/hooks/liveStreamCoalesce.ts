@@ -62,6 +62,8 @@ export function dataStreamEqual(a: LivePayload, b: LivePayload): boolean {
     a.timestamp === b.timestamp &&
     bandsKey(a.bands) === bandsKey(b.bands) &&
     a.bands_status === b.bands_status &&
+    a.bands_note === b.bands_note &&
+    Math.round((a.confidence ?? 0) * 100) === Math.round((b.confidence ?? 0) * 100) &&
     a.artifact?.type === b.artifact?.type &&
     a.artifact?.blink_count === b.artifact?.blink_count
   );

@@ -32,6 +32,7 @@ class TrialState:
     trial_number: int
     total_trials: int
     remaining_seconds: float
+    phase_seconds: float
     instruction: str
 
 
@@ -98,6 +99,7 @@ class ExperimentManager:
     ) -> None:
         state.phase = phase
         state.instruction = instruction
+        state.phase_seconds = seconds
         state.remaining_seconds = seconds
         self.current = state
         # Marker is stamped at phase onset so it lines up with the recorded samples.
@@ -134,6 +136,7 @@ class ExperimentManager:
                 trial_number=idx,
                 total_trials=total,
                 remaining_seconds=p.baseline_seconds,
+                phase_seconds=p.baseline_seconds,
                 instruction="",
             )
             self._run_phase(state, p.baseline_seconds, "BASELINE", "baseline", "REST / BASELINE — get ready")

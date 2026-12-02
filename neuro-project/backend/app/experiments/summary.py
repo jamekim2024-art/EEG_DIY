@@ -17,6 +17,10 @@ from typing import Dict, Iterable, List, Optional
 
 from backend.app.config import EXPERIMENTS_DIR, ensure_data_dirs
 from backend.app.logging_setup import get_logger
+from backend.app.ml.schemas import CLASS_LABELS
+
+# NO_MODEL / UNCERTAIN / RETRAIN_NEEDED are not class votes.
+_SCORED = frozenset(CLASS_LABELS)
 
 log = get_logger(__name__)
 
@@ -40,7 +44,7 @@ def aggregate_trial(trial_id: str, trial_number: int, condition: str, windows: I
             if isinstance(vals, dict) and "relative" in vals:
                 rel.setdefault(band, []).append(float(vals["relative"]))
         pred = w.get("prediction")
-        if pred:
+        if pred and str(pred) in _SCORED:
             preds.append(str(pred))
         art = w.get("artifact") or {}
         if art.get("detected"):

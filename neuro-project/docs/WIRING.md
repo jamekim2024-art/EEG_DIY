@@ -20,9 +20,11 @@ Optional LM358 buffer is **not** connected to A0 in the primary path.
 | GPIO33 | AD8232 LO− |
 | GPIO27 | AD8232 SDN (HIGH = sensor enabled) |
 | GPIO25 | LED anode via 330 Ω (cathode GND) |
-| GPIO26 | NPN base via 1 kΩ (buzzer low-side switch) |
+| GPIO26 | NPN base via **470 Ω** (or 1 kΩ; smaller = louder) |
 
-NPN: emitter GND, collector to buzzer (−). Base 10 kΩ to GND is **optional** (firmware holds GPIO26 low at boot). Buzzer (+) to suitable supply. **Active buzzer** only; no flyback diode.
+NPN: emitter GND, collector to buzzer (−). Base 10 kΩ to GND is **optional** (firmware holds GPIO26 low at boot).
+
+**Active buzzer** only; no flyback diode. Wire buzzer **(+)** to **5 V** (ESP32 **VIN / USB 5 V** rail with common GND) if the module is rated 5 V — 3.3 V on many modules is very quiet or silent. On boot the firmware plays a short self-test beep; lead-off holds the buzzer **on** until contact returns.
 
 **ADS1015 signal (direct path):** AD8232 OUT → 1 kΩ → A0, with 10 nF (103) from A0 to GND.
 

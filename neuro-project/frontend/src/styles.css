@@ -362,6 +362,15 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 /* Charts */
 .chart-wrap { width: 100%; }
 .hero-chart { background: linear-gradient(180deg, var(--surface-2) 0%, var(--surface) 100%); border-radius: 8px; }
+.chart-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  padding: 0.45rem 0.75rem 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
 .empty-chart {
   text-align: center;
   padding: 2rem 1rem;
@@ -504,6 +513,33 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
   gap: 1rem;
   color: var(--text-muted);
   font-size: 0.9rem;
+}
+.experiment-live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.6rem;
+  margin: 0.75rem 0 0.5rem;
+  text-align: left;
+}
+.experiment-readout {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  border-left: 3px solid #64748b;
+}
+.experiment-readout.ok { border-left-color: var(--ok); }
+.experiment-readout.warn { border-left-color: var(--warn); }
+.experiment-readout strong {
+  display: block;
+  font-size: 1rem;
+  text-transform: capitalize;
+}
+.experiment-readout-label {
+  display: block;
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 /* Toasts */

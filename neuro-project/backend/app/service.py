@@ -394,6 +394,13 @@ class NeuroRuntime:
         else:
             status = "warming_up"
         payload["bands_status"] = status
+        art = str((payload.get("artifact") or {}).get("type") or "")
+        if status == "held" and art in ("lead_off", "clipping", "movement"):
+            payload["bands_note"] = art
+        elif status == "warming_up":
+            payload["bands_note"] = "warming_up"
+        else:
+            payload.pop("bands_note", None)
         payload.pop("bands_reliable", None)
         return payload
 

@@ -46,8 +46,9 @@ export function ExperimentResultsTable({ doc }: { doc: ExperimentSummaryDoc }) {
         </tbody>
       </table>
       <p className="hint">
-        Band values are mean relative power during the task phase. Overall classifier agreement:{" "}
-        {pct(doc.summary.overall_prediction_accuracy)} over {doc.summary.total_trials} trials.
+        Band values are mean relative power during the task. Classifier agreement counts only
+        real class votes (not “no model” or “uncertain”): {pct(doc.summary.overall_prediction_accuracy)} over{" "}
+        {doc.summary.total_trials} trials.
       </p>
     </div>
   );

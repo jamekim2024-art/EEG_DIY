@@ -79,9 +79,12 @@ class InferenceEngine:
         effective_hz: float,
     ) -> Dict:
         fs = effective_hz if effective_hz > 1.0 else config.sampling_rate
-        filtered = preprocess_signal(x, realtime=True, fs=fs)
+        # Zero-phase once the window is long enough — causal filtering leaves a
+        # startup transient that leaks into delta/theta on every update.
+        filtered = preprocess_signal(x, realtime=x.size < max(64, int(fs)), fs=fs)
         min_samples = max(256, int(config.sampling_rate * 1.5))
-        bands_reliable = not lead_off and x.size >= min_samples
+        blocking = artifact.artifact_type in ("lead_off", "clipping", "movement", "unknown")
+        bands_reliable = not lead_off and not blocking and x.size >= min_samples
         if bands_reliable:
             freqs, psd = calculate_psd(filtered, fs=fs)
             bands = calculate_band_powers(freqs, psd)
@@ -138,6 +141,7 @@ class InferenceEngine:
 
         post_abs = {k: bands[k]["absolute"] for k in ("delta", "theta", "alpha", "beta", "gamma")}
         changes = baseline_changes(self.baseline_bands, post_abs) if self.baseline_bands else {}
+        psd_freqs, psd_vals = _thin_spectrum(freqs, psd)
 
         return {
             "timestamp": timestamp,
@@ -149,5 +153,15 @@ class InferenceEngine:
             "probabilities": probabilities,
             "artifact": artifact_to_dict(artifact),
             "signalQuality": quality,
-            "psd": {"freqs": freqs.tolist(), "values": psd.tolist()},
+            "psd": {"freqs": psd_freqs, "values": psd_vals},
         }
+
+
+def _thin_spectrum(freqs: np.ndarray, psd: np.ndarray, max_bins: int = 96) -> tuple[list, list]:
+    if freqs.size == 0:
+        return [], []
+    if freqs.size > max_bins:
+        idx = np.linspace(0, freqs.size - 1, max_bins).astype(int)
+        freqs = freqs[idx]
+        psd = psd[idx]
+    return np.round(freqs, 2).tolist(), np.round(psd, 8).tolist()

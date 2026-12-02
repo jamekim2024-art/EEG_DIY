@@ -24,15 +24,16 @@ def test_demo_mode_dominant_band_without_saturating(mode):
     assert sum(1 for k in BANDS if rel[k] > 0.01) >= 3
 
 
-def test_minmax_decimation_keeps_short_peak():
+def test_envelope_keeps_short_peak():
     fs = 500
     n = 4000
     sig = np.zeros(n)
-    sig[1234] = 300.0  # single-sample spike would be skipped by every-Nth picking
+    sig[1234] = 300.0  # single-sample spike must survive in the envelope
     out = decimate_series(sig, sig, fs, max_points=600)
-    assert max(out["filtered"]) == pytest.approx(300.0)
+    assert max(out["envelope_max"]) == pytest.approx(300.0)
     assert len(out["filtered"]) <= 600
     assert out["time_s"] == sorted(out["time_s"])
+    assert out["time_s"][-1] == pytest.approx(0.0, abs=0.01)
 
 
 def test_bands_status_live_and_held():

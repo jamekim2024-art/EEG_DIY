@@ -672,6 +672,6 @@ def model_metrics():
 
 @router.post("/buzzer/test")
 def buzzer_test():
-    """Single test beep — lets the user check the buzzer wiring from the UI."""
-    runtime.pulse_buzzer(1)
+    """Two test beeps — lets the user check the buzzer wiring from the UI."""
+    runtime.pulse_buzzer(2)
     return {"ok": True, "hardware": runtime._hardware_source() is not None}

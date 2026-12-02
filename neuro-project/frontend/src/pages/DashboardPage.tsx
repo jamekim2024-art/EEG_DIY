@@ -167,8 +167,12 @@ export function DashboardPage() {
           )}
 
           {prefs.sections.experiment && (
-            <CollapsibleSection title="Experiment" subtitle="Guided trials: eyes open / closed, blink, rest" defaultOpen={false}>
-              <ExperimentPanel status={status} />
+            <CollapsibleSection
+              title="Test experiment"
+              subtitle="Guided trials with live classifier and artifact checks"
+              defaultOpen
+            >
+              <ExperimentPanel status={status} data={viewData} />
             </CollapsibleSection>
           )}
         </section>
@@ -193,28 +197,54 @@ const PHASE_LABEL: Record<string, string> = {
   recovery: "Recovery",
 };
 
-function ExperimentPanel({ status }: { status: SystemStatus | null }) {
+function ExperimentPanel({ status, data }: { status: SystemStatus | null; data: LivePayload }) {
   const exp = status?.experiment;
   return (
     <>
-      <ExperimentLive status={status} />
+      <ExperimentLive status={status} data={data} />
       <ExperimentResults active={Boolean(exp?.active)} trialsCompleted={exp?.trials_completed ?? 0} />
     </>
   );
 }
 
-function ExperimentLive({ status }: { status: SystemStatus | null }) {
+const ARTIFACT_TEXT: Record<string, string> = {
+  none: "Clean",
+  lead_off: "Lead off",
+  clipping: "Clipping",
+  movement: "Movement",
+  blink_candidate: "Blink",
+  unknown: "Unknown",
+};
+
+function ExperimentLive({ status, data }: { status: SystemStatus | null; data: LivePayload }) {
   const exp = status?.experiment;
   const cur = exp?.current ?? null;
+  const art = data.artifact;
+  const artLabel =
+    art?.type === "blink_candidate"
+      ? `Blink${(art.blink_count ?? 0) > 1 ? ` ×${art.blink_count}` : ""}`
+      : ARTIFACT_TEXT[art?.type ?? ""] ?? (art?.detected ? art?.type : "—");
+  const pred = data.prediction ? data.prediction.replace(/_/g, " ") : "—";
+  const conf = Math.round((data.confidence ?? 0) * 100);
+  const expected = status?.recording_label?.replace(/_/g, " ") || "—";
+  const agree =
+    data.prediction &&
+    status?.recording_label &&
+    data.prediction === status.recording_label;
 
   if (!exp?.active) {
     const done = exp?.protocol && (exp.trials_completed ?? 0) > 0;
     return (
       <div className="experiment-panel">
+        <div className="experiment-live-grid">
+          <Readout label="Classifier" value={pred} detail={data.prediction ? `${conf}%` : "Train a model after a full run"} />
+          <Readout label="Artifact" value={artLabel || "—"} warn={Boolean(art?.detected && art.type !== "blink_candidate")} />
+          <Readout label="Quality" value={data.signalQuality != null ? String(Math.round(data.signalQuality)) : "—"} />
+        </div>
         {done ? (
           <p className="muted">
-            Last run: {PROTOCOL_NAMES[exp.protocol ?? ""] ?? exp.protocol} — {exp.trials_completed} trials completed and
-            saved with labels.
+            Last run: {PROTOCOL_NAMES[exp.protocol ?? ""] ?? exp.protocol} — {exp.trials_completed} trials saved with
+            labels. Classifier agreement ignores “no model” and “uncertain” windows.
           </p>
         ) : (
           <p className="muted">No experiment running. Start one from the sidebar under Recording &amp; labels.</p>
@@ -223,7 +253,11 @@ function ExperimentLive({ status }: { status: SystemStatus | null }) {
     );
   }
 
-  const pct = cur ? Math.round(((cur.trial_number - 1) / Math.max(1, cur.total_trials)) * 100) : 0;
+  const phaseLen = cur?.phase_seconds && cur.phase_seconds > 0 ? cur.phase_seconds : 1;
+  const phaseFrac = cur ? Math.min(1, Math.max(0, 1 - cur.remaining_seconds / phaseLen)) : 0;
+  const pct = cur
+    ? Math.round(((cur.trial_number - 1 + phaseFrac) / Math.max(1, cur.total_trials)) * 100)
+    : 0;
   return (
     <div className={`experiment-panel phase-${cur?.phase ?? "idle"}`} aria-live="polite">
       <div className="experiment-phase">{cur ? PHASE_LABEL[cur.phase] ?? cur.phase : "Starting…"}</div>
@@ -239,12 +273,43 @@ function ExperimentLive({ status }: { status: SystemStatus | null }) {
       >
         <span style={{ width: `${pct}%` }} />
       </div>
+      <div className="experiment-live-grid">
+        <Readout label="Cue" value={expected} />
+        <Readout label="Classifier" value={pred} detail={`${conf}%`} ok={Boolean(agree)} />
+        <Readout
+          label="Artifact"
+          value={artLabel || "—"}
+          warn={Boolean(art?.detected && art.type !== "none" && art.type !== "blink_candidate")}
+        />
+      </div>
       <div className="experiment-meta">
         <span>{PROTOCOL_NAMES[exp.protocol ?? ""] ?? exp.protocol}</span>
         <span>Trial {cur ? `${cur.trial_number} / ${cur.total_trials}` : "—"}</span>
-        <span>Label: {status?.recording_label || "—"}</span>
+        <span>Saved label: {status?.recording_label || "—"}</span>
       </div>
       <p className="hint">Beeps: 1 = start the task · 2 = stop &amp; relax · 3 = experiment finished.</p>
+    </div>
+  );
+}
+
+function Readout({
+  label,
+  value,
+  detail,
+  warn,
+  ok,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+  warn?: boolean;
+  ok?: boolean;
+}) {
+  return (
+    <div className={`experiment-readout ${warn ? "warn" : ""} ${ok ? "ok" : ""}`}>
+      <span className="experiment-readout-label">{label}</span>
+      <strong>{value}</strong>
+      {detail ? <span className="muted">{detail}</span> : null}
     </div>
   );
 }

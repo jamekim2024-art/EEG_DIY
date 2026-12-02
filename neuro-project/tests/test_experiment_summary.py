@@ -19,6 +19,17 @@ def test_aggregate_trial_majority_and_means():
     assert row["max_blink_count"] == 1
 
 
+def test_unscored_predictions_do_not_count_as_misses():
+    row = aggregate_trial(
+        "t3",
+        3,
+        "EYES_OPEN",
+        [_w(0.2, "NO_MODEL"), _w(0.2, "UNCERTAIN"), _w(0.2, "EYES_OPEN")],
+    )
+    assert row["prediction"] == "EYES_OPEN"
+    assert row["prediction_matches"] is True
+
+
 def test_aggregate_trial_without_windows():
     row = aggregate_trial("t2", 2, "BLINK", [])
     assert row["windows"] == 0 and row["prediction"] is None and row["prediction_matches"] is None

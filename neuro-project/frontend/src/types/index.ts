@@ -5,6 +5,7 @@ export type LivePayload = {
   playback?: LivePayload & { participant?: string; session_id?: string };
   bands?: Record<string, { absolute: number; relative: number }>;
   bands_status?: "live" | "held" | "warming_up" | "fallback";
+  bands_note?: string;
   baselineChange?: Record<string, number>;
   prediction?: string;
   confidence?: number;
@@ -15,6 +16,8 @@ export type LivePayload = {
   waveform?: {
     raw: number[];
     filtered: number[];
+    envelope_min?: number[];
+    envelope_max?: number[];
     time_s?: number[];
     sample_rate?: number;
     units?: string;
@@ -55,6 +58,7 @@ export type ExperimentTrial = {
   trial_number: number;
   total_trials: number;
   remaining_seconds: number;
+  phase_seconds?: number;
   instruction: string;
 };
 

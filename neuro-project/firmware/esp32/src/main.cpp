@@ -5,6 +5,7 @@
  */
 
 #include <Arduino.h>
+#include <driver/gpio.h>
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
 #include <math.h>
@@ -25,8 +26,8 @@ static const uint32_t I2C_HZ_SLOW = 50000UL;
 static const uint32_t I2C_POWER_UP_MS = 250;
 // Uncomment if NPN base has external 10 kΩ to GND (otherwise firmware holds GPIO26 low at boot).
 // #define BUZZER_USE_EXTERNAL_BASE_PULLUP
-static const uint32_t LEAD_OFF_BEEP_MS = 180;
-static const uint32_t LABEL_CUE_BEEP_MS = 250;
+static const uint32_t LABEL_CUE_BEEP_MS = 450;
+static const uint32_t BOOT_SELFTEST_BEEP_MS = 120;
 
 static const uint8_t ADS_ADDRS[] = {0x48, 0x49, 0x4A, 0x4B};
 
@@ -42,6 +43,7 @@ static bool acquisitionEnabled = false;
 static bool adsReady = false;
 static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
+static bool buzzerLeadHold = false;
 static bool leadOffLatched = false;
 static uint32_t leadHighSinceMs = 0;
 static uint32_t leadLowSinceMs = 0;
@@ -52,6 +54,8 @@ static bool bootAdsRetryDone = false;
 static uint32_t bootMs = 0;
 static uint32_t i2cClockHz = I2C_HZ;
 static String hostLineBuf;
+
+static void delayService(uint32_t ms);
 
 static void diag(const char *msg) {
   Serial.print(F("# "));
@@ -73,6 +77,9 @@ static void initBuzzerGpio() {
 #endif
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
+#ifdef ESP32
+  gpio_set_drive_capability((gpio_num_t)PIN_BUZZER, GPIO_DRIVE_CAP_3);
+#endif
 }
 
 static void printHexAddr(uint8_t addr) {
@@ -109,12 +116,12 @@ static void startI2C(int sda, int scl, uint32_t hz) {
   pinScl = scl;
   i2cClockHz = hz;
   i2cBusRecover(sda, scl);
-  delay(10);
+  delayService(10);
   Wire.begin(sda, scl, hz);
   Wire.setTimeOut(100);
   pinMode(sda, INPUT_PULLUP);
   pinMode(scl, INPUT_PULLUP);
-  delay(I2C_POWER_UP_MS);
+  delayService(I2C_POWER_UP_MS);
   Serial.print(F("# i2c_pins sda=GPIO"));
   Serial.print(pinSda);
   Serial.print(F(" scl=GPIO"));
@@ -158,7 +165,7 @@ static bool tryBeginAds(uint8_t addr) {
       ads.setDataRate(RATE_ADS1015_1600SPS);
       return true;
     }
-    delay(40);
+    delayService(40);
   }
   return false;
 }
@@ -224,24 +231,33 @@ static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool le
 #endif
 }
 
+static void applyBuzzerOutput() {
+  const uint32_t nowMs = millis();
+  if (buzzerUntilMs != 0 && nowMs < buzzerUntilMs) {
+    setBuzzer(true);
+    return;
+  }
+  if (buzzerUntilMs != 0 && nowMs >= buzzerUntilMs) {
+    buzzerUntilMs = 0;
+  }
+  setBuzzer(buzzerLeadHold);
+}
+
 static void scheduleBuzzerMs(uint32_t durationMs) {
   const uint32_t nowMs = millis();
   const uint32_t until = nowMs + durationMs;
   if (buzzerUntilMs < until) {
     buzzerUntilMs = until;
-    setBuzzer(true);
   }
+  setBuzzer(true);
 }
 
-static void tickBuzzer() {
-  const uint32_t nowMs = millis();
-  if (buzzerUntilMs != 0 && nowMs >= buzzerUntilMs) {
-    setBuzzer(false);
-    buzzerUntilMs = 0;
-  }
-}
+static void tickBuzzer() { applyBuzzerOutput(); }
 
-static void pulseBuzzerCue() { scheduleBuzzerMs(LABEL_CUE_BEEP_MS); }
+static void pulseBuzzerCue() {
+  scheduleBuzzerMs(LABEL_CUE_BEEP_MS);
+  diag("buzzer cue");
+}
 
 static bool readLeadOffDebounced() {
   const bool rawHigh =
@@ -287,6 +303,16 @@ static void pollHostCommands() {
   }
 }
 
+/** Yield during long delays so host ``cmd buzz`` still triggers beeps while I2C init runs. */
+static void delayService(uint32_t ms) {
+  const uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    pollHostCommands();
+    tickBuzzer();
+    delay(5);
+  }
+}
+
 static void emitStatusHeartbeat() {
   Serial.print(F("# status ads="));
   Serial.print(adsReady ? 1 : 0);
@@ -296,16 +322,9 @@ static void emitStatusHeartbeat() {
 }
 
 static void updateLeadFeedback(bool leadOff) {
-  if (leadOff) {
-    setStatusLED(false);
-  } else {
-    setStatusLED(true);
-  }
-
-  if (leadOff && !prevLeadOff) {
-    scheduleBuzzerMs(LEAD_OFF_BEEP_MS);
-  }
-  tickBuzzer();
+  setStatusLED(!leadOff);
+  buzzerLeadHold = leadOff;
+  applyBuzzerOutput();
   prevLeadOff = leadOff;
 }
 
@@ -339,6 +358,8 @@ void setup() {
 
   acquisitionEnabled = true;
   setStatusLED(true);
+  scheduleBuzzerMs(BOOT_SELFTEST_BEEP_MS);
+  diag("buzzer self-test beep at boot — if silent, check GPIO26, NPN, buzzer supply (often 5 V)");
   nextSampleUs = micros();
   lastHeartbeatMs = millis();
   bootMs = millis();
@@ -352,6 +373,8 @@ void loop() {
 
   if (!adsReady && !bootAdsRetryDone && (millis() - bootMs) >= 2000) {
     bootAdsRetryDone = true;
+    pollHostCommands();
+    tickBuzzer();
     adsReady = initAds1015();
     if (adsReady) {
       diag("ADS1015 recovered — switching to real ADC (boot retry)");

@@ -92,7 +92,8 @@ export function BuzzerPanel({ status, simulation }: Props) {
         <strong>Buzzer OFF + LED ON</strong> = ready to record. Silent with good leads is normal.
       </p>
       <p className="hint">
-        Wiring: GPIO26 → 1 kΩ → NPN base → collector to buzzer (−). Buzzer (+) to 3.3 V/5 V per module. An external{" "}
+        Wiring: GPIO26 → 470 Ω–1 kΩ → NPN base → collector to buzzer (−). Buzzer (+) to <strong>5 V</strong> if the
+        module is 5 V rated (quieter on 3.3 V). An external{" "}
         <strong>10 kΩ</strong> from base to GND is optional — firmware holds GPIO26 low at boot if omitted.
       </p>
     </div>
