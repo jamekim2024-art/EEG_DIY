@@ -11,7 +11,7 @@ needs them to act is announced by beeps:
 
 from __future__ import annotations
 
-CUE_GAP_S = 0.85  # firmware cue ~700 ms; leave a clear gap between beeps
+CUE_GAP_S = 0.92  # firmware cue ~800 ms; gap so multi-beep recovery/done is distinct
 
 EXPERIMENT_PHASE_BEEPS = {
     "stimulus": 1,

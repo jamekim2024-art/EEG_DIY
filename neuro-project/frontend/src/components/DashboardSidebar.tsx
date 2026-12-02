@@ -17,10 +17,36 @@ const SECTION_LABELS: { key: SectionKey; label: string }[] = [
   { key: "experiment", label: "Experiment" },
 ];
 
-const EXPERIMENTS = [
-  { protocol: "eyes_open_vs_closed", label: "Eyes open / closed", hint: "40 trials × 10 s (~7 min)" },
-  { protocol: "blink_response", label: "Blink", hint: "10 trials × 5 s (~1 min)" },
-  { protocol: "all_states", label: "All states", hint: "Open, closed, blink, rest — 32 trials × 10 s (~5 min)" },
+const TRIAL_CAP = 20;
+
+const EXPERIMENTS: {
+  protocol: string;
+  label: string;
+  hint: string;
+  trialCount: number;
+  conditions: string[];
+}[] = [
+  {
+    protocol: "eyes_open_vs_closed",
+    label: "Eyes open / closed",
+    hint: "20 trials max · ~4 min",
+    trialCount: 20,
+    conditions: ["EYES_OPEN", "EYES_CLOSED"],
+  },
+  {
+    protocol: "blink_response",
+    label: "Blink",
+    hint: "10 trials · ~1 min",
+    trialCount: 10,
+    conditions: ["BLINK"],
+  },
+  {
+    protocol: "all_states",
+    label: "All states",
+    hint: "20 trials max · ~4 min",
+    trialCount: 20,
+    conditions: ["EYES_OPEN", "EYES_CLOSED", "BLINK", "REST"],
+  },
 ];
 
 type Props = {
@@ -245,25 +271,45 @@ export function DashboardSidebar({
         </div>
         <h4 className="card-subtitle">Guided trials</h4>
         <p className="hint">
-          Labels and buzzer cues are set automatically. Recording starts if it isn&apos;t already running.
+          Each run stops after <strong>{TRIAL_CAP} trials</strong>. Labels and buzzer cues are automatic.
         </p>
-        <div className="btn-stack">
+        <ul className="experiment-protocol-list">
           {EXPERIMENTS.map((e) => (
-            <button
-              key={e.protocol}
-              className="btn secondary"
-              disabled={actionsDisabled || experimentActive}
-              title={e.hint}
-              onClick={() =>
-                safeAction(`${e.label} trials started`, "/experiment/start", {
-                  protocol: e.protocol,
-                  participant_alias: subjectName,
-                })
-              }
-            >
-              {e.label}
-            </button>
+            <li key={e.protocol} className="experiment-protocol-item">
+              <div className="experiment-protocol-head">
+                <strong>{e.label}</strong>
+                <span className="muted">{e.hint}</span>
+              </div>
+              <p className="muted trial-counter-caption">Trials (1 … {e.trialCount})</p>
+              <ul className="experiment-trial-counter-list" aria-label={`${e.trialCount} numbered trials`}>
+                {Array.from({ length: e.trialCount }, (_, i) => (
+                  <li key={i + 1}>
+                    <span className="trial-num">{i + 1}</span>
+                  </li>
+                ))}
+              </ul>
+              <ul className="experiment-condition-list compact" aria-label="Condition types in this protocol">
+                {e.conditions.map((c) => (
+                  <li key={c}>{c.replace(/_/g, " ")}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="btn secondary btn-block"
+                disabled={actionsDisabled || experimentActive}
+                onClick={() =>
+                  safeAction(`${e.label} trials started`, "/experiment/start", {
+                    protocol: e.protocol,
+                    participant_alias: subjectName,
+                  })
+                }
+              >
+                Start {e.label}
+              </button>
+            </li>
           ))}
+        </ul>
+        <div className="btn-stack">
           <button
             className="btn ghost"
             disabled={actionsDisabled || !experimentActive}

@@ -4,7 +4,7 @@ import pytest
 
 from backend.app.experiments import manager as mgr_mod
 from backend.app.experiments.manager import ExperimentManager
-from backend.app.experiments.protocols import PROTOCOLS, ProtocolConfig
+from backend.app.experiments.protocols import MAX_EXPERIMENT_TRIALS, PROTOCOLS, ProtocolConfig
 
 
 @pytest.fixture
@@ -48,6 +48,28 @@ def test_stop_notifies_and_unknown_protocol_rejected(fast_protocol):
 
 def test_all_protocols_registered():
     assert {"eyes_open_vs_closed", "blink_response", "all_states"} <= set(PROTOCOLS)
+
+
+def test_protocol_schedule_capped_at_twenty_trials(monkeypatch):
+    p = PROTOCOLS["eyes_open_vs_closed"]
+    assert p.trials_per_condition * len(p.conditions) <= MAX_EXPERIMENT_TRIALS
+    fast = ProtocolConfig(
+        "eyes_open_vs_closed",
+        0.05,
+        0.05,
+        0.05,
+        p.trials_per_condition,
+        list(p.conditions),
+    )
+    monkeypatch.setitem(mgr_mod.PROTOCOLS, "eyes_open_vs_closed", fast)
+    m = ExperimentManager(on_phase=lambda ph, cond, tid: None)
+    m.start("eyes_open_vs_closed")
+    _wait_done(m, timeout=15)
+    assert m.get_state()["trials_completed"] == MAX_EXPERIMENT_TRIALS
+    assert m.get_state()["total_trials_planned"] == MAX_EXPERIMENT_TRIALS
+    trials = m.get_state()["trials"]
+    assert len(trials) == MAX_EXPERIMENT_TRIALS
+    assert [t["trial_number"] for t in trials] == list(range(1, MAX_EXPERIMENT_TRIALS + 1))
 
 
 def test_runtime_labels_samples_and_cues(fast_protocol, monkeypatch):

@@ -43,7 +43,7 @@ class AppConfig:
     ml_trim_seconds: float = 0.5  # skip reaction time at the start of each labeled segment
     band_analysis_seconds: float = 6.0
     window_overlap: float = 0.5
-    band_ui_ema_alpha: float = 0.35
+    band_ui_ema_alpha: float = 0.28
 
     baseline_seconds: float = 2.0
     stimulus_seconds: float = 5.0
@@ -53,7 +53,7 @@ class AppConfig:
     ui_update_hz: float = 8.0
     ui_waveform_max_points: int = 600
     ui_waveform_seconds: float = 8.0
-    analysis_update_hz: float = 1.5
+    analysis_update_hz: float = 4.5
 
     demo_mode: bool = False
 

@@ -458,11 +458,7 @@ class NeuroRuntime:
                     eff = float(self.playback._rate) or config.sampling_rate
                 artifact = detect_artifacts(x, lead_off=lead_off, fs=eff)
                 ts = int(time.time() * 1_000_000)
-                payload = self._finalize_analysis_payload(
-                    self.inference.predict_window(x, ts, artifact, lead_off, eff)
-                )
-                if x.size > 0:
-                    self._collect_stimulus_window(payload)
+                if self.buffer.has_samples():
                     wf_voltages = self.buffer.get_voltage_array(config.ui_waveform_seconds)
                     wf = build_display_waveform(
                         wf_voltages,
@@ -472,8 +468,11 @@ class NeuroRuntime:
                     )
                     with self._lock:
                         self._cached_waveform = wf
-                        self.latest_payload = payload
-                elif payload:
+                if x.size > 0:
+                    payload = self._finalize_analysis_payload(
+                        self.inference.predict_window(x, ts, artifact, lead_off, eff)
+                    )
+                    self._collect_stimulus_window(payload)
                     with self._lock:
                         self.latest_payload = payload
             except Exception:
@@ -489,8 +488,12 @@ class NeuroRuntime:
 
     def _effective_lead_off(self) -> bool:
         stats = getattr(self.source, "stats", None)
-        if self.buffer.size() >= 10:
-            return self.buffer.lead_off_majority(seconds=0.15, threshold=0.45)
+        if self.buffer.has_samples():
+            recent = self.buffer.get_recent(0.04)
+            if len(recent) >= 2:
+                on = sum(1 for s in recent if s.lead_off)
+                return on > len(recent) // 2
+            return self.buffer.last_lead_off()
         if stats and stats.status_seen and stats.lead_off_reported is not None:
             return bool(stats.lead_off_reported)
         return False
@@ -519,7 +522,7 @@ class NeuroRuntime:
         if raw != self._lead_candidate:
             self._lead_candidate = raw
             self._lead_candidate_since = now
-        elif now - self._lead_candidate_since >= 0.08:
+        elif now - self._lead_candidate_since >= 0.02:
             self._stable_lead_status = raw
         return self._stable_lead_status
 

@@ -16,6 +16,9 @@ import type { LivePayload } from "../types";
 
 type Props = { data: LivePayload; mode: "raw" | "filtered"; height?: number; onTryDemo?: () => void };
 
+/** Minimum vertical span so tiny EEG is visible; avoids a flat line when sticky scale locks near zero. */
+const MIN_CHART_SPAN_UV = 12;
+
 function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props) {
   const waveform = data.waveform;
   const ySticky = useRef<[number, number] | null>(null);
@@ -37,14 +40,20 @@ function LiveBiosignalChartInner({ data, mode, height = 300, onTryDemo }: Props)
   }, [waveform, mode]);
 
   const yDomain = useMemo(() => {
-    if (points.length < 4) return undefined;
+    if (points.length < 4) {
+      ySticky.current = null;
+      return undefined;
+    }
     let lo = Infinity;
     let hi = -Infinity;
     for (const p of points) {
       if (p.lo < lo) lo = p.lo;
       if (p.hi > hi) hi = p.hi;
     }
-    const span = Math.max(hi - lo, 1);
+    const mid = (lo + hi) * 0.5;
+    const span = Math.max(hi - lo, MIN_CHART_SPAN_UV);
+    lo = mid - span * 0.5;
+    hi = mid + span * 0.5;
     const pad = span * 0.12;
     const next: [number, number] = [lo - pad, hi + pad];
     const prev = ySticky.current;

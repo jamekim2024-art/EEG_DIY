@@ -7,6 +7,9 @@ from typing import Dict, List
 
 STIMULUS_TYPES = ("BASELINE", "EYES_OPEN", "EYES_CLOSED", "BLINK", "REST")
 
+# Each guided run is capped at this many stimulus trials (see ExperimentManager).
+MAX_EXPERIMENT_TRIALS = 20
+
 
 @dataclass
 class ProtocolConfig:
@@ -23,7 +26,7 @@ EYES_OPEN_CLOSED = ProtocolConfig(
     baseline_seconds=2.0,
     stimulus_seconds=5.0,
     recovery_seconds=3.0,
-    trials_per_condition=20,
+    trials_per_condition=10,
     conditions=["EYES_OPEN", "EYES_CLOSED"],
 )
 
@@ -41,7 +44,7 @@ ALL_STATES = ProtocolConfig(
     baseline_seconds=2.0,
     stimulus_seconds=5.0,
     recovery_seconds=3.0,
-    trials_per_condition=8,
+    trials_per_condition=5,
     conditions=["EYES_OPEN", "EYES_CLOSED", "BLINK", "REST"],
 )
 

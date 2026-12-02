@@ -62,10 +62,19 @@ export type ExperimentTrial = {
   instruction: string;
 };
 
+export type ExperimentTrialPlan = {
+  trial_number: number;
+  condition: string;
+};
+
 export type ExperimentState = {
   active: boolean;
   session_id?: string | null;
   protocol?: string | null;
+  conditions?: string[];
+  trials?: ExperimentTrialPlan[];
+  trial_cap?: number;
+  total_trials_planned?: number;
   current?: ExperimentTrial | null;
   trials_completed?: number;
 };

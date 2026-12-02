@@ -514,6 +514,117 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
   color: var(--text-muted);
   font-size: 0.9rem;
 }
+.experiment-protocol-list {
+  list-style: none;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.experiment-protocol-item {
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+}
+.experiment-protocol-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-bottom: 0.4rem;
+}
+.experiment-condition-list {
+  list-style: none;
+  margin: 0 0 0.55rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.experiment-condition-list li {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  padding: 0.2rem 0 0.2rem 0.65rem;
+  border-left: 2px solid #475569;
+}
+.experiment-condition-list.live li {
+  color: #cbd5e1;
+}
+.experiment-condition-list li.active {
+  color: #fbbf24;
+  border-left-color: #fbbf24;
+  font-weight: 600;
+}
+.experiment-condition-list li.done {
+  opacity: 0.55;
+}
+.experiment-condition-list.compact {
+  margin-top: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+.trial-counter-caption {
+  font-size: 0.8rem;
+  margin: 0.25rem 0 0.2rem;
+}
+.experiment-trial-counter-list {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+.experiment-trial-counter-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  padding: 0.15rem 0.35rem;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+.experiment-trial-counter-list .trial-num {
+  min-width: 1.75rem;
+  font-weight: 700;
+  color: #94a3b8;
+}
+.experiment-trial-counter-list.live .trial-cond {
+  flex: 1;
+}
+.experiment-trial-counter-list .trial-now-tag {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #fbbf24;
+}
+.experiment-trial-counter-list li.active {
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+}
+.experiment-trial-counter-list li.active .trial-num {
+  color: #fbbf24;
+}
+.experiment-trial-counter-list li.done {
+  opacity: 0.45;
+}
+.experiment-trial-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin-bottom: 0.35rem;
+}
+.experiment-trial-now {
+  font-size: 1.65rem;
+  line-height: 1;
+  color: #fbbf24;
+}
+.btn-block {
+  width: 100%;
+  margin-top: 0.25rem;
+}
 .experiment-live-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

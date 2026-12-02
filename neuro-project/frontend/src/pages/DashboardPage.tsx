@@ -172,7 +172,7 @@ export function DashboardPage() {
               subtitle="Guided trials with live classifier and artifact checks"
               defaultOpen
             >
-              <ExperimentPanel status={status} data={viewData} />
+              <ExperimentPanel status={status} data={viewData} onMessage={pushToast} />
             </CollapsibleSection>
           )}
         </section>
@@ -197,8 +197,51 @@ const PHASE_LABEL: Record<string, string> = {
   recovery: "Recovery",
 };
 
-function ExperimentPanel({ status, data }: { status: SystemStatus | null; data: LivePayload }) {
+const TRIAL_CAP = 20;
+
+function experimentTrialRows(exp: NonNullable<SystemStatus["experiment"]>) {
+  if (exp.trials?.length) {
+    return exp.trials;
+  }
+  const n = exp.total_trials_planned ?? exp.trial_cap ?? TRIAL_CAP;
+  return Array.from({ length: n }, (_, i) => ({
+    trial_number: i + 1,
+    condition: "",
+  }));
+}
+
+function ExperimentPanel({
+  status,
+  data,
+  onMessage,
+}: {
+  status: SystemStatus | null;
+  data: LivePayload;
+  onMessage: (text: string, type?: ToastItem["type"]) => void;
+}) {
   const exp = status?.experiment;
+  const capStopSent = useRef(false);
+
+  useEffect(() => {
+    if (!exp?.active) {
+      capStopSent.current = false;
+      return;
+    }
+    const cap = exp.trial_cap ?? TRIAL_CAP;
+    const completed = exp.trials_completed ?? 0;
+    if (exp.active && completed >= cap && !capStopSent.current) {
+      capStopSent.current = true;
+      apiPost("/experiment/stop")
+        .then(() => onMessage(`${cap} trials complete — experiment stopped.`, "ok"))
+        .catch(() => onMessage("Could not stop experiment at trial cap", "err"));
+      return;
+    }
+    if (!exp.active && completed >= cap && exp.protocol && !capStopSent.current) {
+      capStopSent.current = true;
+      onMessage(`${cap} trials complete — experiment finished.`, "ok");
+    }
+  }, [exp?.active, exp?.trials_completed, exp?.protocol, exp?.trial_cap, onMessage]);
+
   return (
     <>
       <ExperimentLive status={status} data={data} />
@@ -258,8 +301,17 @@ function ExperimentLive({ status, data }: { status: SystemStatus | null; data: L
   const pct = cur
     ? Math.round(((cur.trial_number - 1 + phaseFrac) / Math.max(1, cur.total_trials)) * 100)
     : 0;
+  const trialRows = experimentTrialRows(exp);
+  const currentTrial = cur?.trial_number ?? 0;
+  const completedCount = exp.trials_completed ?? 0;
+
   return (
     <div className={`experiment-panel phase-${cur?.phase ?? "idle"}`} aria-live="polite">
+      <div className="experiment-trial-hero">
+        <span className="muted">Trial</span>
+        <strong className="experiment-trial-now">{currentTrial > 0 ? currentTrial : "—"}</strong>
+        <span className="muted">of {exp.total_trials_planned ?? cur?.total_trials ?? TRIAL_CAP}</span>
+      </div>
       <div className="experiment-phase">{cur ? PHASE_LABEL[cur.phase] ?? cur.phase : "Starting…"}</div>
       <div className="experiment-instruction">{cur ? cur.instruction : "Follow the protocol…"}</div>
       <div className="experiment-countdown">{cur ? `${Math.ceil(cur.remaining_seconds)}s` : ""}</div>
@@ -282,12 +334,33 @@ function ExperimentLive({ status, data }: { status: SystemStatus | null; data: L
           warn={Boolean(art?.detected && art.type !== "none" && art.type !== "blink_candidate")}
         />
       </div>
+      {trialRows.length > 0 && (
+        <ul className="experiment-trial-counter-list live" aria-label="Trial counter">
+          {trialRows.map((t) => {
+            const done = completedCount >= t.trial_number;
+            const active = currentTrial === t.trial_number;
+            return (
+              <li key={t.trial_number} className={`${active ? "active" : ""} ${done ? "done" : ""}`.trim()}>
+                <span className="trial-num">{t.trial_number}</span>
+                <span className="trial-cond">
+                  {t.condition ? t.condition.replace(/_/g, " ") : active && cur ? cur.condition.replace(/_/g, " ") : "—"}
+                </span>
+                {active ? <span className="trial-now-tag">now</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <div className="experiment-meta">
         <span>{PROTOCOL_NAMES[exp.protocol ?? ""] ?? exp.protocol}</span>
-        <span>Trial {cur ? `${cur.trial_number} / ${cur.total_trials}` : "—"}</span>
+        <span>
+          Trial {cur ? `${cur.trial_number} / ${Math.min(cur.total_trials, TRIAL_CAP)}` : "—"}
+        </span>
         <span>Saved label: {status?.recording_label || "—"}</span>
       </div>
-      <p className="hint">Beeps: 1 = start the task · 2 = stop &amp; relax · 3 = experiment finished.</p>
+      <p className="hint">
+        Runs stop at {exp.trial_cap ?? TRIAL_CAP} trials. Beeps: 1 = task · 2 = relax · 3 = finished.
+      </p>
     </div>
   );
 }

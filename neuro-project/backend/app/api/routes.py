@@ -20,7 +20,7 @@ from backend.app import __version__
 from backend.app.acquisition.demo_source import DemoSyntheticSource
 from backend.app.api.errors import to_http_error
 from backend.app.config import DATA_DIR, MODELS_DIR, RAW_DIR, config
-from backend.app.experiments.protocols import PROTOCOLS, STIMULUS_TYPES
+from backend.app.experiments.protocols import MAX_EXPERIMENT_TRIALS, PROTOCOLS, STIMULUS_TYPES
 from backend.app.experiments.summary import load_summary
 from backend.app.firmware_upload import upload_esp32_firmware
 from backend.app.logging_setup import get_logger
@@ -550,8 +550,15 @@ def experiment_protocols():
             "baseline_seconds": p.baseline_seconds,
             "stimulus_seconds": p.stimulus_seconds,
             "recovery_seconds": p.recovery_seconds,
-            "total_seconds": len(p.conditions)
-            * p.trials_per_condition
+            "total_trials": min(
+                len(p.conditions) * p.trials_per_condition,
+                MAX_EXPERIMENT_TRIALS,
+            ),
+            "trial_cap": MAX_EXPERIMENT_TRIALS,
+            "total_seconds": min(
+                len(p.conditions) * p.trials_per_condition,
+                MAX_EXPERIMENT_TRIALS,
+            )
             * (p.baseline_seconds + p.stimulus_seconds + p.recovery_seconds),
         }
         for name, p in PROTOCOLS.items()

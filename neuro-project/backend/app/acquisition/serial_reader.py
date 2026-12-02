@@ -154,16 +154,9 @@ class SerialADS1015Source(BaseSignalSource):
                             self.stats.fallback_mode = bool(diag["fallback_mode"])
                         if "lead_off" in diag:
                             reported = bool(diag["lead_off"])
-                            now = time.time()
-                            if self._last_lead_heartbeat_value is None:
-                                self.stats.lead_off_reported = reported
-                                self._last_lead_heartbeat_value = reported
-                                self._last_lead_heartbeat_change = now
-                            elif reported != self._last_lead_heartbeat_value:
-                                if now - self._last_lead_heartbeat_change >= 0.05:
-                                    self.stats.lead_off_reported = reported
-                                    self._last_lead_heartbeat_value = reported
-                                    self._last_lead_heartbeat_change = now
+                            self.stats.lead_off_reported = reported
+                            self._last_lead_heartbeat_value = reported
+                            self._last_lead_heartbeat_change = time.time()
                     continue
                 sample = parse_line(line)
                 if sample is None:

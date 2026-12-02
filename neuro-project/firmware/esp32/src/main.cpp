@@ -33,7 +33,8 @@ static const uint32_t I2C_POWER_UP_MS = 250;
 #endif
 static const int BUZZER_LEDC_CH = 0;
 static const int BUZZER_TONE_HZ = 2700;
-static const uint32_t LABEL_CUE_BEEP_MS = 700;
+static const uint32_t LABEL_CUE_BEEP_MS = 800;
+static const uint32_t LABEL_CUE_SUPPRESS_LEAD_MS = 950;
 static const uint32_t BOOT_SELFTEST_BEEP_MS = 600;
 
 static const uint8_t ADS_ADDRS[] = {0x48, 0x49, 0x4A, 0x4B};
@@ -51,6 +52,8 @@ static bool adsReady = false;
 static bool adsFallbackMode = false;
 static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
+/** While set, lead-off continuous buzz is suppressed so trial cue beeps are audible. */
+static uint32_t suppressLeadHoldUntilMs = 0;
 static bool buzzerLeadHold = false;
 static bool leadOffLatched = false;
 static uint32_t leadHighSinceMs = 0;
@@ -59,12 +62,15 @@ static const uint32_t LEAD_DEBOUNCE_MS = 40;
 static const uint32_t LEAD_RELEASE_DEBOUNCE_MS = 60;
 static bool lastEmittedLeadOff = false;
 static float fallbackPhase = 0.0f;
-static bool bootAdsRetryDone = false;
 static uint32_t bootMs = 0;
+static uint32_t lastAdsQuickProbeMs = 0;
+static const uint32_t ADS_QUICK_PROBE_MS = 15000;
 static uint32_t i2cClockHz = I2C_HZ;
 static String hostLineBuf;
 
 static void delayService(uint32_t ms);
+static void pollHostCommands();
+static void tickBuzzer();
 
 static void diag(const char *msg) {
   Serial.print(F("# "));
@@ -201,6 +207,32 @@ static bool tryBeginAds(uint8_t addr) {
   return false;
 }
 
+static bool quickTryBeginAds(uint8_t addr) {
+  if (ads.begin(addr, &Wire)) {
+    adsI2cAddr = addr;
+    ads.setGain(GAIN_ONE);
+    ads.setDataRate(RATE_ADS1015_1600SPS);
+    return true;
+  }
+  return false;
+}
+
+/** Fast single-pass ADS check — no I2C rescan, for heartbeat while in fallback. */
+static bool quickProbeAds() {
+  pollHostCommands();
+  tickBuzzer();
+  for (uint8_t i = 0; i < sizeof(ADS_ADDRS); i++) {
+    if (quickTryBeginAds(ADS_ADDRS[i])) {
+      Serial.print(F("# ADS1015 detected at 0x"));
+      printHexAddr(adsI2cAddr);
+      Serial.println(F(" (quick probe)"));
+      diag("mode=ads");
+      return true;
+    }
+  }
+  return false;
+}
+
 static bool probeAdsOnCurrentBus() {
   for (uint8_t i = 0; i < sizeof(ADS_ADDRS); i++) {
     const uint8_t addr = ADS_ADDRS[i];
@@ -287,6 +319,7 @@ static void fallbackSample(uint32_t timestampUs, bool leadOff) {
 
 static void applyBuzzerOutput() {
   const uint32_t nowMs = millis();
+  const bool leadHoldActive = buzzerLeadHold && nowMs >= suppressLeadHoldUntilMs;
   if (buzzerUntilMs != 0 && nowMs < buzzerUntilMs) {
     setBuzzer(true);
     return;
@@ -294,7 +327,7 @@ static void applyBuzzerOutput() {
   if (buzzerUntilMs != 0 && nowMs >= buzzerUntilMs) {
     buzzerUntilMs = 0;
   }
-  setBuzzer(buzzerLeadHold);
+  setBuzzer(leadHoldActive);
 }
 
 static void scheduleBuzzerMs(uint32_t durationMs) {
@@ -309,6 +342,10 @@ static void scheduleBuzzerMs(uint32_t durationMs) {
 static void tickBuzzer() { applyBuzzerOutput(); }
 
 static void pulseBuzzerCue() {
+  const uint32_t nowMs = millis();
+  if (suppressLeadHoldUntilMs < nowMs + LABEL_CUE_SUPPRESS_LEAD_MS) {
+    suppressLeadHoldUntilMs = nowMs + LABEL_CUE_SUPPRESS_LEAD_MS;
+  }
   scheduleBuzzerMs(LABEL_CUE_BEEP_MS);
   diag("buzzer cue");
 }
@@ -383,7 +420,12 @@ static void emitStatusHeartbeat() {
 static void updateLeadFeedback(bool leadOff) {
   setStatusLED(!leadOff);
   buzzerLeadHold = leadOff;
-  applyBuzzerOutput();
+  if (!leadOff) {
+    suppressLeadHoldUntilMs = 0;
+    applyBuzzerOutput();
+  } else {
+    applyBuzzerOutput();
+  }
   if (leadOff != prevLeadOff) {
     lastEmittedLeadOff = leadOff;
     emitStatusHeartbeat();
@@ -396,9 +438,9 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
 
-  // AD8232 LO+/LO− are driven outputs (HIGH = lead off). No pulldown — it fights the chip.
-  pinMode(PIN_LO_PLUS, INPUT);
-  pinMode(PIN_LO_MINUS, INPUT);
+  // LO HIGH = lead off; pulldown = quiet when pins float before AD8232 drives them.
+  pinMode(PIN_LO_PLUS, INPUT_PULLDOWN);
+  pinMode(PIN_LO_MINUS, INPUT_PULLDOWN);
   pinMode(PIN_AD8232_SDN, OUTPUT);
   digitalWrite(PIN_AD8232_SDN, HIGH);
   pinMode(PIN_LED, OUTPUT);
@@ -447,18 +489,6 @@ void loop() {
   pollHostCommands();
   tickBuzzer();
 
-  if (adsFallbackMode && !bootAdsRetryDone && (millis() - bootMs) >= 2000) {
-    bootAdsRetryDone = true;
-    pollHostCommands();
-    tickBuzzer();
-    if (initAds1015()) {
-      adsReady = true;
-      adsFallbackMode = false;
-      diag("ADS1015 recovered — switching to real ADC (boot retry)");
-      diag("mode=ads");
-    }
-  }
-
   // Lead-off checked every loop so LED/buzzer track electrodes even between samples.
   {
     const bool leadOff = readLeadOffDebounced();
@@ -491,13 +521,13 @@ void loop() {
     Serial.print(sampleCount);
     if (adsFallbackMode) {
       Serial.println(F(" mode=fallback"));
-      if (initAds1015()) {
-        adsReady = true;
-        adsFallbackMode = false;
-        diag("ADS1015 recovered — switching to real ADC");
-        diag("mode=ads");
-      } else {
-        startI2C(PIN_SDA, PIN_SCL, i2cClockHz);
+      if ((nowMs - lastAdsQuickProbeMs) >= ADS_QUICK_PROBE_MS) {
+        lastAdsQuickProbeMs = nowMs;
+        if (quickProbeAds()) {
+          adsReady = true;
+          adsFallbackMode = false;
+          diag("ADS1015 recovered — switching to real ADC");
+        }
       }
     } else {
       Serial.print(F(" mode=ads addr=0x"));

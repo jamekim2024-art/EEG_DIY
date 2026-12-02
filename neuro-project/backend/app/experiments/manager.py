@@ -15,7 +15,7 @@ from dataclasses import dataclass, asdict
 from typing import Callable, Dict, List, Optional
 
 from backend.app.experiments.event_marker import EventMarkerStore
-from backend.app.experiments.protocols import INSTRUCTIONS, PROTOCOLS, ProtocolConfig
+from backend.app.experiments.protocols import INSTRUCTIONS, MAX_EXPERIMENT_TRIALS, PROTOCOLS, ProtocolConfig
 from backend.app.logging_setup import get_logger
 
 log = get_logger(__name__)
@@ -52,6 +52,8 @@ class ExperimentManager:
         self.protocol: Optional[ProtocolConfig] = None
         self.current: Optional[TrialState] = None
         self._trial_results: List[Dict] = []
+        self._planned_total: int = 0
+        self._schedule: List[str] = []
 
     def start(self, protocol_name: str = "eyes_open_vs_closed", session_id: Optional[str] = None) -> None:
         if protocol_name not in PROTOCOLS:
@@ -63,6 +65,8 @@ class ExperimentManager:
         self._stop.clear()
         self.marker_store.clear()
         self._trial_results.clear()
+        self._schedule.clear()
+        self._planned_total = 0
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -82,6 +86,13 @@ class ExperimentManager:
             "active": self.active,
             "session_id": self.session_id,
             "protocol": self.protocol.name if self.protocol else None,
+            "conditions": list(self.protocol.conditions) if self.protocol else [],
+            "trial_cap": MAX_EXPERIMENT_TRIALS,
+            "total_trials_planned": self._planned_total,
+            "trials": [
+                {"trial_number": i + 1, "condition": cond}
+                for i, cond in enumerate(self._schedule)
+            ],
             "current": asdict(self.current) if self.current else None,
             "events": self.marker_store.list_events(),
             "trials_completed": len(self._trial_results),
@@ -124,7 +135,11 @@ class ExperimentManager:
         for cond in p.conditions:
             schedule.extend([cond] * p.trials_per_condition)
         random.shuffle(schedule)
-        total = len(schedule)
+        if len(schedule) > MAX_EXPERIMENT_TRIALS:
+            schedule = schedule[:MAX_EXPERIMENT_TRIALS]
+        self._schedule = list(schedule)
+        self._planned_total = len(schedule)
+        total = self._planned_total
 
         for idx, condition in enumerate(schedule, start=1):
             if self._stop.is_set():
