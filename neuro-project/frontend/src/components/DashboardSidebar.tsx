@@ -186,8 +186,8 @@ export function DashboardSidebar({
           <span>Chart height — {prefs.chartHeight}px</span>
           <input
             type="range"
-            min={180}
-            max={480}
+            min={220}
+            max={560}
             step={20}
             value={prefs.chartHeight}
             onChange={(e) => onPrefsChange({ chartHeight: Number(e.target.value) })}

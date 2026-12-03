@@ -8,6 +8,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ComparePage } from "./pages/ComparePage";
 import { DatasetPage, ResearchPage } from "./pages/ExtraPages";
 import { ModelPage } from "./pages/ModelPage";
+import { DinoGamePage } from "./pages/DinoGamePage";
 import "./styles.css";
 
 function App() {
@@ -33,6 +34,9 @@ function App() {
         <NavLink to="/model" className={({ isActive }) => (isActive ? "active" : undefined)}>
           Model
         </NavLink>
+        <NavLink to="/play" className={({ isActive }) => (isActive ? "active" : undefined)}>
+          Dino
+        </NavLink>
         <NavLink to="/research" className={({ isActive }) => (isActive ? "active" : undefined)}>
           Research
         </NavLink>
@@ -45,6 +49,7 @@ function App() {
             <Route path="/compare" element={<ComparePage />} />
             <Route path="/dataset" element={<DatasetPage />} />
             <Route path="/model" element={<ModelPage />} />
+            <Route path="/play" element={<DinoGamePage />} />
             <Route path="/research" element={<ResearchPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

@@ -17,11 +17,7 @@ export function DatasetPage() {
     setLoading(true);
     try {
       let list: SessionTrainRow[];
-      try {
-        list = (await apiGet("/sessions/training")) as SessionTrainRow[];
-      } catch {
-        list = (await apiGet("/sessions")) as SessionTrainRow[];
-      }
+      list = (await apiGet("/sessions/training", 20000)) as SessionTrainRow[];
       setSessions(list);
       setSelected((prev) => {
         const sel: Record<string, boolean> = {};
@@ -48,6 +44,17 @@ export function DatasetPage() {
       next[s.session_id] = on;
     });
     setSelected(next);
+  };
+
+  const selectReferenceCases = () => {
+    setSelected((prev) => {
+      const next = { ...prev };
+      sessions.forEach((s) => {
+        if (s.is_reference) next[s.session_id] = true;
+      });
+      return next;
+    });
+    setMsg({ text: "Selected all bundled reference cases for training/compare.", type: "info" });
   };
 
   const ids = sessions.filter((s) => selected[s.session_id]).map((s) => s.session_id);
@@ -77,7 +84,13 @@ export function DatasetPage() {
     <div className="page">
       <h1>Dataset</h1>
       <p>
-        Sessions on this PC: <code>neuro-project/data/raw/</code>
+        Sessions on this PC: <code>neuro-project/data/raw/</code> · bundled reference profiles:{" "}
+        <code>neuro-project/data/reference/</code>
+      </p>
+      <p className="muted reference-disclaimer">
+        Reference cases (autism-style patterns, ADHD, anxiety, sleep deprivation, and more) are synthetic teaching
+        data — not real patient recordings and not for diagnosis. Select them with your own sessions to train the
+        classifier or open <Link to="/compare">Compare</Link> against a live subject.
       </p>
       <p className="muted">Select sessions, set fallback labels if needed, then train or export them.</p>
 
@@ -90,11 +103,7 @@ export function DatasetPage() {
         </div>
       )}
 
-      {loading && !sessions.length ? (
-        <p className="muted" aria-busy="true">
-          Loading sessions…
-        </p>
-      ) : loadError ? (
+      {loadError ? (
         <div className="banner banner-err" role="alert">
           {loadError}{" "}
           <button type="button" className="btn secondary" onClick={() => reload()}>
@@ -103,10 +112,20 @@ export function DatasetPage() {
         </div>
       ) : (
         <>
+          {loading && (
+            <p className="muted" aria-busy="true">
+              Loading session list…
+            </p>
+          )}
           <section className="card" aria-labelledby="train-heading">
             <h2 id="train-heading" className="card-title">
               Train on recordings
             </h2>
+            <div className="btn-row dataset-ref-actions">
+              <button type="button" className="btn ghost" onClick={selectReferenceCases}>
+                Select reference cases
+              </button>
+            </div>
             <SessionTrainTable
               sessions={sessions}
               selected={selected}

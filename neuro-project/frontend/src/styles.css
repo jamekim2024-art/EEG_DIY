@@ -362,6 +362,56 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 /* Charts */
 .chart-wrap { width: 100%; }
 .hero-chart { background: linear-gradient(180deg, var(--surface-2) 0%, var(--surface) 100%); border-radius: 8px; }
+.live-trace-wrap {
+  width: 100%;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.6);
+}
+.live-trace-meta {
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  padding: 0.5rem 0.65rem 0.35rem;
+}
+.live-trace-pill {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+.live-trace-canvas {
+  display: block;
+  width: 100%;
+  background: #0b1220;
+  image-rendering: crisp-edges;
+  cursor: crosshair;
+}
+.live-trace-hover-readout {
+  color: #fbbf24;
+  font-weight: 600;
+}
+.dino-page .dino-canvas {
+  display: block;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  background: #f7f7f7;
+  border: 2px solid #334155;
+  border-radius: 8px;
+  image-rendering: pixelated;
+}
+.dino-hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+.live-trace-empty {
+  min-height: 200px;
+}
 .chart-meta {
   display: flex;
   flex-wrap: wrap;
@@ -989,8 +1039,42 @@ body { margin: 0; min-height: 100vh; background: var(--bg); }
 .compare-bar-fill.live { height: 100%; background: #38bdf8; }
 .compare-bar-nums { font-size: 0.75rem; color: var(--text-muted); text-align: right; }
 .session-table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-.session-table th, .session-table td { padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; }
+.session-table th, .session-table td { padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.session-table code { word-break: break-all; }
 .session-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.session-table-scroll { max-width: 100%; }
+
+@media (max-width: 860px) {
+  .session-table-scroll { overflow: visible; }
+  .session-table thead { display: none; }
+  .session-table, .session-table tbody, .session-table tr, .session-table td { display: block; width: 100%; }
+  .session-table { min-width: 0; }
+  .session-table tr {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 0.75rem;
+    padding: 0.35rem 0.6rem 0.6rem;
+    background: rgba(15, 23, 42, 0.35);
+  }
+  .session-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    border: none;
+    padding: 0.35rem 0;
+  }
+  .session-table td::before {
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    flex: 0 0 6.5rem;
+  }
+  .session-table td > * { min-width: 0; }
+  .session-table select, .session-table input[type="checkbox"] { width: auto; min-width: 0; }
+  .session-actions { justify-content: flex-end; }
+}
 .dataset-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; align-items: center; }
 .playback-banner {
   display: flex;
@@ -1115,8 +1199,11 @@ summary:focus-visible {
 }
 
 .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.table-scroll .session-table { min-width: 560px; }
-.session-table input { width: 100%; min-width: 8rem; }
+@media (min-width: 861px) {
+  .session-table-scroll .session-table { min-width: 720px; }
+}
+.session-table select { max-width: 11rem; }
+.session-table input[type="checkbox"] { width: auto; min-width: 0; }
 .results-table td, .results-table th { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .experiment-results { margin-top: 1rem; }
 .empty-state { padding: 1rem 0; }
@@ -1163,6 +1250,24 @@ summary:focus-visible {
   border-radius: 4px 4px 0 0;
 }
 .history-bar.synthetic span { background: #64748b; }
+
+.pill-reference {
+  margin-left: 0.45rem;
+  font-size: 0.7rem;
+  background: #334155;
+  color: #e2e8f0;
+  vertical-align: middle;
+}
+
+.reference-disclaimer {
+  border-left: 3px solid #64748b;
+  padding-left: 0.75rem;
+  max-width: 52rem;
+}
+
+.dataset-ref-actions {
+  margin-bottom: 0.75rem;
+}
 .history-bar em {
   font-style: normal;
   font-size: 0.7rem;

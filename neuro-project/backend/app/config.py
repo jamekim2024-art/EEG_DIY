@@ -10,6 +10,7 @@ from typing import Optional, Tuple
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.environ.get("NEURO_DATA_DIR") or (PROJECT_ROOT / "data")).resolve()
 RAW_DIR = DATA_DIR / "raw"
+REFERENCE_DIR = DATA_DIR / "reference"
 PROCESSED_DIR = DATA_DIR / "processed"
 EXPERIMENTS_DIR = DATA_DIR / "experiments"
 MODELS_DIR = DATA_DIR / "models"
@@ -50,9 +51,9 @@ class AppConfig:
     recovery_seconds: float = 3.0
 
     hardware_version: str = "AD8232+ADS1015+ESP32"
-    ui_update_hz: float = 8.0
-    ui_waveform_max_points: int = 600
-    ui_waveform_seconds: float = 8.0
+    ui_update_hz: float = 15.0
+    ui_waveform_max_points: int = 1200
+    ui_waveform_seconds: float = 12.0
     analysis_update_hz: float = 4.5
 
     demo_mode: bool = False
@@ -63,7 +64,7 @@ class AppConfig:
 
 
 def ensure_data_dirs() -> None:
-    for d in (RAW_DIR, PROCESSED_DIR, EXPERIMENTS_DIR, MODELS_DIR):
+    for d in (RAW_DIR, REFERENCE_DIR, PROCESSED_DIR, EXPERIMENTS_DIR, MODELS_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 

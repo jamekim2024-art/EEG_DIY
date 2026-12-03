@@ -9,7 +9,8 @@ from typing import Dict, Optional
 
 import numpy as np
 
-from backend.app.config import RAW_DIR, config
+from backend.app.config import config
+from backend.app.storage.session_paths import session_csv_path, session_meta_path
 from backend.app.ml.inference import InferenceEngine
 from backend.app.signal_processing.artifacts import detect_artifacts
 from backend.app.signal_processing.waveform_display import build_display_waveform
@@ -32,8 +33,8 @@ class ComparePlaybackEngine:
         return self._thread is not None and self._thread.is_alive()
 
     def load(self, session_id: str) -> None:
-        csv_path = RAW_DIR / f"{session_id}.csv"
-        meta_path = RAW_DIR / f"{session_id}.json"
+        csv_path = session_csv_path(session_id)
+        meta_path = session_meta_path(session_id)
         if not csv_path.exists():
             raise FileNotFoundError(f"Session not found: {csv_path.name}")
         volts: list[float] = []

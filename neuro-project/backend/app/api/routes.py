@@ -27,6 +27,7 @@ from backend.app.logging_setup import get_logger
 from backend.app.ml.train import train_and_select
 from backend.app.service import runtime
 from backend.app.signal_processing.band_settings import ALL_BAND_KEYS, get_enabled_bands, set_enabled_bands
+from backend.app.storage.session_paths import session_csv_path, session_exists, session_meta_path
 from backend.app.storage.settings_store import settings_store
 
 log = get_logger(__name__)
@@ -457,7 +458,7 @@ def session_summary(session_id: SessionId):
 @router.get("/sessions/{session_id}/download/csv")
 def download_session_csv(session_id: SessionId):
     try:
-        path = RAW_DIR / f"{session_id}.csv"
+        path = session_csv_path(session_id)
         if not path.exists():
             raise FileNotFoundError(f"Session not found: {session_id}")
         return FileResponse(path, filename=f"{session_id}.csv", media_type="text/csv")
@@ -470,10 +471,10 @@ def download_session_json(session_id: SessionId):
     from backend.app.ml.session_labels import session_training_row
 
     try:
-        path = RAW_DIR / f"{session_id}.json"
+        path = session_meta_path(session_id)
         if path.exists():
             return FileResponse(path, filename=f"{session_id}.json", media_type="application/json")
-        csv_path = RAW_DIR / f"{session_id}.csv"
+        csv_path = session_csv_path(session_id)
         if not csv_path.exists():
             raise FileNotFoundError(f"Session not found: {session_id}")
         body = json.dumps(session_training_row(session_id), indent=2)
@@ -520,11 +521,19 @@ def playback_resume():
     return {"ok": True, "paused": False}
 
 
+@router.get("/reference-cases")
+def reference_cases():
+    from backend.app.ml.reference_cases import DISCLAIMER, list_case_catalog, schedule_reference_cases
+
+    schedule_reference_cases()
+    return {"disclaimer": DISCLAIMER, "cases": list_case_catalog()}
+
+
 @router.post("/compare/start")
 def compare_start(req: PlaybackRequest):
     try:
         sid = req.session_id
-        if not (RAW_DIR / f"{sid}.csv").exists():
+        if not session_exists(sid):
             raise FileNotFoundError(f"No recording file for session {sid}")
         snapshot = runtime.start_compare_playback(sid)
         return {"ok": True, "session_id": sid, "compare": snapshot}
@@ -682,3 +691,14 @@ def buzzer_test():
     """Hold GPIO26 HIGH ~3 s so the buzzer and a voltmeter can verify wiring."""
     runtime.hold_buzzer_test(3.0)
     return {"ok": True, "hardware": runtime._hardware_source() is not None}
+
+
+class BuzzerPulseRequest(_Strict):
+    beeps: int = Field(default=1, ge=1, le=3)
+
+
+@router.post("/buzzer/pulse")
+def buzzer_pulse(req: BuzzerPulseRequest):
+    """Rate-limited cue beep for the dino game (obstacle distance)."""
+    fired = runtime.pulse_buzzer_game(req.beeps)
+    return {"ok": fired, "hardware": runtime._hardware_source() is not None}

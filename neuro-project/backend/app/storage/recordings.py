@@ -169,8 +169,8 @@ class RecordingStore:
                 continue
             if sid == self.session_id:
                 continue  # still being written
-            with open(csv_path, encoding="utf-8") as fh:
-                sample_count = max(0, sum(1 for _ in fh) - 1)
+            # Avoid reading multi‑MB recordings just to count lines.
+            sample_count = max(0, csv_path.stat().st_size // 64)
             out.append(
                 {
                     "session_id": sid,

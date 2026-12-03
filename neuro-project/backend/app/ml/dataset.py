@@ -24,6 +24,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from backend.app.config import PROCESSED_DIR, RAW_DIR, config
+from backend.app.storage.session_paths import session_csv_path, session_meta_path
 from backend.app.logging_setup import get_logger
 from backend.app.ml.schemas import CLASS_LABELS, FEATURE_COLUMNS, FEATURE_SCHEMA_VERSION
 from backend.app.signal_processing.features import (
@@ -55,7 +56,7 @@ class SessionWindows:
 
 
 def _session_rate(session_id: str) -> float:
-    meta = RAW_DIR / f"{session_id}.json"
+    meta = session_meta_path(session_id)
     try:
         fs = float(json.loads(meta.read_text(encoding="utf-8")).get("sampling_rate") or 0)
         if fs > 1.0:
@@ -161,7 +162,7 @@ def _cache_key(path: Path, fallback_label: Optional[str]) -> str:
 
 
 def load_session_windows_cached(session_id: str, fallback_label: Optional[str] = None) -> SessionWindows:
-    path = RAW_DIR / f"{session_id}.csv"
+    path = session_csv_path(session_id)
     key = _cache_key(path, fallback_label)
     cache = CACHE_DIR / f"{session_id}_{key}.npz"
     if cache.exists():
@@ -189,7 +190,7 @@ def build_recorded_dataset(
     """Labeled windows from data/raw CSVs, or a None triple + reason if insufficient."""
     session_labels = session_labels or {}
     if session_ids:
-        targets = [sid for sid in session_ids if (RAW_DIR / f"{sid}.csv").exists()]
+        targets = [sid for sid in session_ids if session_csv_path(sid).exists()]
     else:
         targets = [p.stem for p in sorted(RAW_DIR.glob("*.json")) if (RAW_DIR / f"{p.stem}.csv").exists()]
 

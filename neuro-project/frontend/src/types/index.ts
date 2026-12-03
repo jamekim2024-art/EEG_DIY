@@ -12,6 +12,12 @@ export type LivePayload = {
   probabilities?: Record<string, number>;
   artifact?: { detected: boolean; type: string; blink_count?: number };
   signalQuality?: number;
+  control?: {
+    blink_edge?: boolean;
+    blink_active?: boolean;
+    eyes_closed?: boolean;
+    prediction?: string;
+  };
   psd?: { freqs: number[]; values: number[] };
   waveform?: {
     raw: number[];
@@ -20,6 +26,9 @@ export type LivePayload = {
     envelope_max?: number[];
     time_s?: number[];
     sample_rate?: number;
+    window_seconds?: number;
+    coverage_seconds?: number;
+    tick_us?: number;
     units?: string;
     y_center?: number;
   };

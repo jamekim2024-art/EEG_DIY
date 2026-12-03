@@ -1,6 +1,6 @@
 export { LiveStreamProvider, useLiveStream } from "./LiveStreamProvider";
 
-import { API_BASE, apiUrl, fetchErrorMessage } from "./apiClient";
+import { API_BASE, apiUrl, fetchErrorMessage, fetchWithTimeout } from "./apiClient";
 
 export function apiPost(path: string, body?: unknown, timeoutMs = 30000) {
   return apiSend("POST", path, body, timeoutMs);
@@ -59,9 +59,13 @@ async function apiSend(method: "POST" | "PATCH" | "PUT", path: string, body?: un
   }
 }
 
-export async function apiGet(path: string) {
+export async function apiGet(path: string, timeoutMs = 120_000) {
   try {
-    const res = await fetch(apiUrl(path.startsWith("/") ? path : `/${path}`));
+    const res = await fetchWithTimeout(
+      apiUrl(path.startsWith("/") ? path : `/${path}`),
+      {},
+      timeoutMs
+    );
     if (!res.ok) {
       const text = await res.text();
       let message = res.statusText;

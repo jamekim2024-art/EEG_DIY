@@ -48,10 +48,32 @@ class SampleBuffer:
             return len(self._samples) > 0
 
     def get_recent(self, seconds: float) -> List[Sample]:
-        n = int(seconds * config.sampling_rate)
+        """Most recent window by host time (or last N samples if timestamps are missing)."""
         with self._lock:
-            items = list(self._samples)[-n:]
-        return items
+            items = list(self._samples)
+        if not items:
+            return []
+        t_end = items[-1].timestamp_host
+        if t_end is None:
+            n = int(seconds * config.sampling_rate)
+            return items[-n:]
+        t_start = t_end - float(seconds)
+        out = [s for s in items if (s.timestamp_host or 0) >= t_start]
+        if out:
+            return out
+        n = int(seconds * config.sampling_rate)
+        return items[-n:]
+
+    def span_seconds(self, seconds: float) -> float:
+        """Wall-clock span covered by get_recent(seconds), or 0."""
+        samples = self.get_recent(seconds)
+        if len(samples) < 2:
+            return 0.0
+        t0 = samples[0].timestamp_host
+        t1 = samples[-1].timestamp_host
+        if t0 is None or t1 is None:
+            return len(samples) / max(config.sampling_rate, 1.0)
+        return max(0.0, t1 - t0)
 
     def get_voltage_array(self, seconds: float) -> np.ndarray:
         samples = self.get_recent(seconds)

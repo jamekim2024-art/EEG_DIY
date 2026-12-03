@@ -39,7 +39,7 @@ const DEFAULT: DashboardPrefs = {
   autoConnect: true,
   hardwareMode: true,
   waveMode: "filtered",
-  chartHeight: 300,
+  chartHeight: 400,
   demoMode: "alpha",
   sidebarOpen: true,
   sections: { ...DEFAULT_SECTIONS },

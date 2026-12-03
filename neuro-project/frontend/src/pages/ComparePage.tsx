@@ -17,18 +17,23 @@ export function ComparePage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [manualPick, setManualPick] = useState(false);
+  const [refDisclaimer, setRefDisclaimer] = useState<string | null>(null);
 
-  const reloadSessions = () =>
-    apiGet("/sessions/training")
+  const reloadSessions = () => {
+    setErr(null);
+    return apiGet("/sessions/training", 20000)
       .then((s) => setSessions(s as SessionMeta[]))
-      .catch(() =>
-        apiGet("/sessions")
-          .then((s) => setSessions(s as SessionMeta[]))
-          .catch(() => setSessions([]))
-      );
+      .catch((e) => {
+        setSessions([]);
+        setErr(e instanceof Error ? e.message : "Could not load session list");
+      });
+  };
 
   useEffect(() => {
     reloadSessions();
+    apiGet("/reference-cases")
+      .then((r) => setRefDisclaimer((r as { disclaimer?: string }).disclaimer ?? null))
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -84,7 +89,7 @@ export function ComparePage() {
       <header className="compare-header">
         <div>
           <h1>Subject compare</h1>
-          <p className="subtitle">Saved recording on the left · live subject on the right</p>
+          <p className="subtitle">Saved recording or reference case on the left · live subject on the right</p>
         </div>
         <Link to="/" className="btn ghost">
           Back to dashboard
@@ -98,6 +103,9 @@ export function ComparePage() {
       )}
 
       {err && <div className="banner banner-err">{err}</div>}
+      {refDisclaimer && (
+        <p className="hint reference-disclaimer">{refDisclaimer}</p>
+      )}
 
       <div className="compare-panes">
         <section className="compare-pane saved-pane">
@@ -178,18 +186,33 @@ function SavedDatasetPicker({
   onPick: (id: string) => void;
   onRefresh: () => void;
 }) {
+  const reference = sessions.filter((s) => s.is_reference);
+  const recorded = sessions.filter((s) => !s.is_reference);
+
   return (
     <div className="compare-dataset-picker card inset">
       <label className="field">
         <span>Choose from dataset</span>
         <select value={pick} onChange={(e) => onPick(e.target.value)}>
-          <option value="">Select a recorded session…</option>
-          {sessions.map((s) => (
-            <option key={s.session_id} value={s.session_id}>
-              {s.participant_alias || "Anonymous"} · {formatSessionWhen(s.started_at)} · {s.sample_count ?? 0} samples ·{" "}
-              {s.session_id.slice(0, 8)}…
-            </option>
-          ))}
+          <option value="">Select a session or reference case…</option>
+          {reference.length > 0 && (
+            <optgroup label="Reference cases (educational)">
+              {reference.map((s) => (
+                <option key={s.session_id} value={s.session_id}>
+                  {s.reference_title || s.participant_alias} · {s.reference_category} · {s.sample_count ?? 0} samples
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {recorded.length > 0 && (
+            <optgroup label="Your recordings">
+              {recorded.map((s) => (
+                <option key={s.session_id} value={s.session_id}>
+                  {s.participant_alias || "Anonymous"} · {formatSessionWhen(s.started_at)} · {s.sample_count ?? 0} samples
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       </label>
       <div className="btn-row">

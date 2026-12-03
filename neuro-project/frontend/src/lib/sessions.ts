@@ -10,9 +10,12 @@ export type SessionMeta = {
   ended_at?: string;
   notes?: string;
   sampling_rate?: number;
-  labeled_rows?: number;
+  labeled_rows?: number | null;
   label_counts?: Record<string, number>;
   duration_seconds?: number;
+  is_reference?: boolean;
+  reference_category?: string;
+  reference_title?: string;
 };
 
 export function formatSessionWhen(iso?: string) {

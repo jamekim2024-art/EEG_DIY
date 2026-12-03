@@ -5,7 +5,6 @@ import { formatDuration, formatSessionWhen, type SessionMeta } from "../lib/sess
 const CLASS_LABELS = ["", "BLINK", "EYES_OPEN", "EYES_CLOSED", "REST"];
 
 export type SessionTrainRow = SessionMeta & {
-  labeled_rows?: number;
   label_counts?: Record<string, number>;
 };
 
@@ -51,6 +50,7 @@ export function SessionTrainTable({
         )}
       </div>
 
+      <div className="table-scroll session-table-scroll">
       <table className="session-table">
         <thead>
           <tr>
@@ -67,24 +67,33 @@ export function SessionTrainTable({
         <tbody>
           {sessions.map((s) => (
             <tr key={s.session_id}>
-              <td>
+              <td data-label="Select">
                 <input
                   type="checkbox"
+                  aria-label={`Select ${s.participant_alias || s.session_id}`}
                   checked={Boolean(selected[s.session_id])}
                   onChange={(e) => onToggle(s.session_id, e.target.checked)}
                 />
               </td>
-              <td>{s.participant_alias || "anonymous"}</td>
-              <td>
+              <td data-label="Subject">
+                {s.participant_alias || "anonymous"}
+                {s.is_reference && (
+                  <span className="pill pill-reference" title="Educational synthetic profile — not clinical data">
+                    Reference
+                  </span>
+                )}
+              </td>
+              <td data-label="Session">
                 <code>{s.session_id}</code>
+                {s.reference_category && <span className="hint"> ({s.reference_category})</span>}
               </td>
-              <td>{formatSessionWhen(s.started_at)}</td>
-              <td>
+              <td data-label="When">{s.is_reference ? "Bundled library" : formatSessionWhen(s.started_at)}</td>
+              <td data-label="Samples">
                 {s.sample_count ?? 0}
-                <span className="hint"> ({formatDuration(s.duration_seconds, s.sample_count)})</span>
+                <span className="hint"> ({formatDuration(s.duration_seconds, s.sample_count, s.sampling_rate)})</span>
               </td>
-              <td>{s.labeled_rows ?? 0}</td>
-              <td>
+              <td data-label="Labeled">{s.labeled_rows ?? "—"}</td>
+              <td data-label="Fallback label">
                 <select
                   value={labels[s.session_id] ?? ""}
                   onChange={(e) => onLabel(s.session_id, e.target.value)}
@@ -97,7 +106,7 @@ export function SessionTrainTable({
                 </select>
               </td>
               {showActions && (
-                <td className="session-actions">
+                <td className="session-actions" data-label="Actions">
                   <a className="btn-link" href={apiUrl(`/sessions/${s.session_id}/download/csv`)} download>
                     Export CSV
                   </a>
@@ -117,6 +126,7 @@ export function SessionTrainTable({
           ))}
         </tbody>
       </table>
+      </div>
       {!sessions.length && <p className="muted">No sessions yet. Record from the Dashboard.</p>}
     </>
   );

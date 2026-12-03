@@ -4,8 +4,11 @@ function wfKey(w: LivePayload["waveform"]) {
   if (!w) return "0";
   const s = w.filtered?.length ?? w.raw?.length ?? 0;
   const t = w.time_s?.length ? w.time_s[w.time_s.length - 1] : 0;
+  const t0 = w.time_s?.[0] ?? 0;
+  const tick = w.tick_us ?? 0;
   const f = w.filtered;
   if (!f?.length) return `${s}:${t}`;
+  const first = f[0];
   const last = f[f.length - 1];
   const mid = f[Math.floor(f.length / 2)];
   let min = f[0];
@@ -16,7 +19,7 @@ function wfKey(w: LivePayload["waveform"]) {
     if (v < min) min = v;
     if (v > max) max = v;
   }
-  return `${s}:${t}:${last.toFixed(4)}:${mid.toFixed(4)}:${min.toFixed(4)}:${max.toFixed(4)}`;
+  return `${tick}:${s}:${t0.toFixed(4)}:${t}:${first.toFixed(4)}:${last.toFixed(4)}:${mid.toFixed(4)}`;
 }
 
 function bandsKey(bands: LivePayload["bands"]) {

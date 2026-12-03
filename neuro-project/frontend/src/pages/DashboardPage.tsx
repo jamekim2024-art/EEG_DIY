@@ -40,7 +40,12 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (playbackQuery || status?.playback_mode) return;
+    if (status?.esp32_connected && !status?.simulation_mode) {
+      if (!autoStarted) setAutoStarted(true);
+      return;
+    }
     if (!prefs.autoConnect || autoStarted) return;
+    if (status === null) return;
     setAutoStarted(true);
     if (!prefs.hardwareMode) return;
     apiPost("/connect/serial", { port: prefs.serialPort })
@@ -51,7 +56,18 @@ export function DashboardPage() {
           "err"
         )
       );
-  }, [playbackQuery, status?.playback_mode, prefs.autoConnect, prefs.hardwareMode, prefs.serialPort, autoStarted, pushToast]);
+  }, [
+    playbackQuery,
+    status,
+    status?.playback_mode,
+    status?.esp32_connected,
+    status?.simulation_mode,
+    prefs.autoConnect,
+    prefs.hardwareMode,
+    prefs.serialPort,
+    autoStarted,
+    pushToast,
+  ]);
 
   useEffect(() => {
     if (!playbackQuery || playbackBoot.current) return;
@@ -129,7 +145,7 @@ export function DashboardPage() {
           {prefs.sections.waveform && (
             <CollapsibleSection
               title="Live brain-wave trace"
-              subtitle={`${prefs.waveMode} signal · ~8 s rolling window`}
+              subtitle={`${prefs.waveMode} signal · fixed −12 s → now · hover to read values`}
               defaultOpen
             >
               <LiveBiosignalChart data={viewData} mode={prefs.waveMode} height={prefs.chartHeight} onTryDemo={() => apiPost("/connect/demo", { mode: prefs.demoMode }).then(() => pushToast("Demo mode on", "ok"))} />

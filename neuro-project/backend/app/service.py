@@ -23,6 +23,7 @@ from backend.app.ml.inference import InferenceEngine
 from backend.app.ml.trainer_service import TrainerService
 from backend.app.signal_processing.artifacts import detect_artifacts
 from backend.app.signal_processing.band_settings import get_enabled_bands
+from backend.app.signal_processing.game_control import compute_control_snapshot, control_to_dict
 from backend.app.signal_processing.waveform_display import build_display_waveform
 from backend.app.label_buzzer import CUE_GAP_S, experiment_phase_beeps, should_pulse_label_buzzer
 from backend.app.logging_setup import get_logger
@@ -44,6 +45,7 @@ class NeuroRuntime:
         self.latest_payload: Dict = {}
         self._cached_waveform: Dict = {}
         self._lock = threading.Lock()
+        self._serial_connect_lock = threading.Lock()
         self._analysis_thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self.demo_mode = False
@@ -54,6 +56,8 @@ class NeuroRuntime:
         self._lead_candidate: str = "waiting"
         self._lead_candidate_since: float = 0.0
         self._cue_buzzer_until: float = 0.0
+        self._last_game_buzzer_at: float = 0.0
+        self._prev_blink_active: bool = False
         self._bands_ema: Dict[str, Dict[str, float]] = {}
         self._last_display_bands: Dict = {}
         self._cue_count: int = 0
@@ -69,30 +73,45 @@ class NeuroRuntime:
         self._last_analysis_error_log = 0.0
 
     def connect_serial(self, port: Optional[str] = None) -> None:
-        try:
-            chosen = resolve_upload_port(port or config.serial_port)
-        except FirmwareUploadError as exc:
-            raise ValueError(str(exc)) from exc
-        self._disconnect_source()
-        self.demo_mode = False
-        self.playback_mode = False
-        config.serial_port = chosen
-        source = SerialADS1015Source(
-            port=config.serial_port,
-            buffer=self.buffer,
-            on_sample=self.on_sample_for_recording,
-        )
-        try:
-            source.start()
-        except Exception:
+        with self._serial_connect_lock:
             try:
-                source.stop()
+                chosen = resolve_upload_port(port or config.serial_port)
+            except FirmwareUploadError as exc:
+                raise ValueError(str(exc)) from exc
+            src = self.source
+            if (
+                not self.demo_mode
+                and not self.playback_mode
+                and isinstance(src, SerialADS1015Source)
+                and src.connected
+                and src.port.upper() == chosen.upper()
+            ):
+                log.debug("Serial already connected on %s", chosen)
+                return
+            had_serial = isinstance(src, SerialADS1015Source) and src.connected
+            self._disconnect_source()
+            if had_serial:
+                # Windows needs the COM handle fully released before pyserial can reopen.
+                time.sleep(0.4)
+            self.demo_mode = False
+            self.playback_mode = False
+            config.serial_port = chosen
+            source = SerialADS1015Source(
+                port=config.serial_port,
+                buffer=self.buffer,
+                on_sample=self.on_sample_for_recording,
+            )
+            try:
+                source.start()
             except Exception:
-                log.debug("cleanup after failed serial start", exc_info=True)
-            raise
-        log.info("Serial source connected on %s", config.serial_port)
-        self.source = source
-        self._start_analysis()
+                try:
+                    source.stop()
+                except Exception:
+                    log.debug("cleanup after failed serial start", exc_info=True)
+                raise
+            log.info("Serial source connected on %s", config.serial_port)
+            self.source = source
+            self._start_analysis()
 
     def connect_demo(self, mode: str = "alpha") -> None:
         self._disconnect_source()
@@ -168,6 +187,15 @@ class NeuroRuntime:
         ):
             return src
         return None
+
+    def pulse_buzzer_game(self, beeps: int = 1, min_interval_s: float = 0.05) -> bool:
+        """Rate-limited buzz for dino obstacle cues (separate from trial cues)."""
+        now = time.time()
+        if beeps <= 1 and now - self._last_game_buzzer_at < min_interval_s:
+            return False
+        self._last_game_buzzer_at = now
+        self.pulse_buzzer(beeps)
+        return True
 
     def pulse_buzzer(self, beeps: int = 1) -> None:
         """Sound ``beeps`` short cues on the ESP32 buzzer (GPIO26).
@@ -427,12 +455,15 @@ class NeuroRuntime:
         payload = self._finalize_analysis_payload(
             self.inference.predict_window(x, ts, artifact, lead_off, eff)
         )
-        wf_voltages = self.buffer.get_voltage_array(config.ui_waveform_seconds)
+        win = float(config.ui_waveform_seconds)
+        span = self.buffer.span_seconds(win)
+        wf_voltages = self.buffer.get_voltage_array(win)
         self._cached_waveform = build_display_waveform(
             wf_voltages,
-            seconds=config.ui_waveform_seconds,
+            seconds=win,
             max_points=config.ui_waveform_max_points,
             fs=eff,
+            span_seconds=span or win,
         )
         with self._lock:
             self.latest_payload = payload
@@ -458,16 +489,6 @@ class NeuroRuntime:
                     eff = float(self.playback._rate) or config.sampling_rate
                 artifact = detect_artifacts(x, lead_off=lead_off, fs=eff)
                 ts = int(time.time() * 1_000_000)
-                if self.buffer.has_samples():
-                    wf_voltages = self.buffer.get_voltage_array(config.ui_waveform_seconds)
-                    wf = build_display_waveform(
-                        wf_voltages,
-                        seconds=config.ui_waveform_seconds,
-                        max_points=config.ui_waveform_max_points,
-                        fs=eff,
-                    )
-                    with self._lock:
-                        self._cached_waveform = wf
                 if x.size > 0:
                     payload = self._finalize_analysis_payload(
                         self.inference.predict_window(x, ts, artifact, lead_off, eff)
@@ -601,8 +622,50 @@ class NeuroRuntime:
         payload["enabled_bands"] = sorted(get_enabled_bands())
         return payload
 
+    def _refresh_display_waveform(self) -> None:
+        """Rebuild the UI trace from the live ring buffer (called at ui_update_hz)."""
+        if not self.buffer.has_samples():
+            return
+        eff = self.buffer.effective_rate_hz() or config.sampling_rate
+        if self.playback_mode and self.playback:
+            eff = float(self.playback._rate) or config.sampling_rate
+        win = float(config.ui_waveform_seconds)
+        span = self.buffer.span_seconds(win)
+        wf_voltages = self.buffer.get_voltage_array(win)
+        wf = build_display_waveform(
+            wf_voltages,
+            seconds=win,
+            max_points=config.ui_waveform_max_points,
+            fs=eff,
+            span_seconds=span or win,
+        )
+        with self._lock:
+            self._cached_waveform = wf
+
+    def _refresh_game_control(self, payload: Dict) -> None:
+        if not self.buffer.has_samples():
+            payload["control"] = {
+                "blink_edge": False,
+                "blink_active": False,
+                "eyes_closed": False,
+                "prediction": payload.get("prediction") or "",
+            }
+            return
+        eff = self.buffer.effective_rate_hz() or config.sampling_rate
+        if self.playback_mode and self.playback:
+            eff = float(self.playback._rate) or config.sampling_rate
+        short = self.buffer.get_voltage_array(2.05)
+        lead = self._effective_lead_off()
+        pred = str(payload.get("prediction") or "")
+        state, self._prev_blink_active = compute_control_snapshot(
+            short, eff, lead, pred if pred not in ("", "NO_MODEL", "UNCERTAIN") else None, self._prev_blink_active
+        )
+        payload["control"] = control_to_dict(state)
+
     def get_live_payload(self) -> Dict:
+        self._refresh_display_waveform()
         payload = self._public_live_snapshot()
+        self._refresh_game_control(payload)
         cmp = self.compare.get_payload()
         if cmp:
             payload["compare"] = cmp

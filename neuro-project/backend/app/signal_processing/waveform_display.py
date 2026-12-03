@@ -7,6 +7,7 @@ Times are seconds relative to the newest sample (0 = now).
 
 from __future__ import annotations
 
+import time
 from typing import Dict
 
 import numpy as np
@@ -42,6 +43,7 @@ def _payload(
     env_max: np.ndarray,
     time_s: np.ndarray,
     fs: float,
+    window_seconds: float,
 ) -> Dict[str, object]:
     return {
         "raw": np.round(raw, 2).tolist(),
@@ -50,8 +52,10 @@ def _payload(
         "envelope_max": np.round(env_max, 2).tolist(),
         "time_s": np.round(time_s, 3).tolist(),
         "sample_rate": fs,
+        "window_seconds": round(window_seconds, 3),
         "units": "µV",
         "y_center": 0,
+        "tick_us": int(time.time() * 1_000_000),
     }
 
 
@@ -60,11 +64,15 @@ def decimate_series(
     filtered: np.ndarray,
     fs: float,
     max_points: int = 600,
+    window_seconds: float | None = None,
+    span_seconds: float | None = None,
 ) -> Dict[str, object]:
     n = int(raw.size)
+    win_s = window_seconds if window_seconds and window_seconds > 0 else (n / fs if fs > 0 else 0.0)
+    span = float(span_seconds) if span_seconds and span_seconds > 0 else (n / fs if fs > 0 and n else win_s)
     if n == 0:
         empty = np.array([])
-        return _payload(empty, empty, empty, empty, empty, fs)
+        return _payload(empty, empty, empty, empty, empty, fs, win_s)
 
     view = filtered if filtered.size == n else raw
     line_src = _display_trace(view, fs)
@@ -75,7 +83,7 @@ def decimate_series(
     env_lo = []
     env_hi = []
     times = []
-    last = max(n - 1, 1)
+    denom = max(n - 1, 1)
     for a, b in bins:
         seg_raw = raw[a:b]
         seg_view = view[a:b]
@@ -85,7 +93,8 @@ def decimate_series(
         line_out.append(float(np.mean(seg_line)))
         env_lo.append(float(np.min(seg_view)))
         env_hi.append(float(np.max(seg_view)))
-        times.append((b - 1 - last) / fs)
+        mid = 0.5 * (a + b - 1)
+        times.append(-span + (mid / denom) * span)
     return _payload(
         np.asarray(raw_out),
         np.asarray(line_out),
@@ -93,6 +102,7 @@ def decimate_series(
         np.asarray(env_hi),
         np.asarray(times),
         fs,
+        win_s,
     )
 
 
@@ -101,24 +111,24 @@ def build_display_waveform(
     seconds: float = 8.0,
     max_points: int = 600,
     fs: float | None = None,
+    span_seconds: float | None = None,
 ) -> Dict[str, object]:
     from backend.app.signal_processing.filters import preprocess_signal
 
     fs = fs if fs and fs > 1.0 else config.sampling_rate
     n = int(seconds * fs)
     if voltages.size == 0:
-        return decimate_series(np.array([], dtype=float), np.array([], dtype=float), fs, max_points)
+        return decimate_series(np.array([], dtype=float), np.array([], dtype=float), fs, max_points, seconds)
     tail = voltages[-n:] if voltages.size > n else voltages
     raw_v = tail.astype(float)
     ac_v = raw_v - float(np.median(raw_v))
     raw_uv = ac_v * 1e6
-    min_zero_phase = max(64, int(fs * 1.0))
-    filtered_v = preprocess_signal(
-        raw_v,
-        realtime=raw_v.size < min_zero_phase,
-        fs=fs,
-    )
+    # Causal filter only — safe at 15 Hz UI refresh on long windows (no sosfiltfilt glitch).
+    filtered_v = preprocess_signal(raw_v, realtime=True, fs=fs)
     filtered_uv = filtered_v * 1e6
     if float(np.ptp(raw_uv)) < 1.0 and float(np.ptp(filtered_uv)) >= 1.0:
         raw_uv = filtered_uv.copy()
-    return decimate_series(raw_uv, filtered_uv, fs, max_points)
+    span = span_seconds if span_seconds and span_seconds > 0 else (len(raw_v) / fs if fs > 0 else seconds)
+    out = decimate_series(raw_uv, filtered_uv, fs, max_points, seconds, span_seconds=span)
+    out["coverage_seconds"] = round(min(seconds, span), 3)
+    return out

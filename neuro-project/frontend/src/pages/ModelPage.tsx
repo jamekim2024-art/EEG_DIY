@@ -345,11 +345,11 @@ export function ModelPage() {
               <h3 className="card-title">Pipeline config</h3>
               <dl className="kv-list">
                 <dt>High-pass</dt>
-                <dd>{meta.filter_config.highpass_hz} Hz</dd>
+                <dd>{meta.filter_config?.highpass_hz ?? "—"} Hz</dd>
                 <dt>Low-pass</dt>
-                <dd>{meta.filter_config.lowpass_hz} Hz</dd>
+                <dd>{meta.filter_config?.lowpass_hz ?? "—"} Hz</dd>
                 <dt>Mains notch</dt>
-                <dd>{meta.filter_config.mains_frequency} Hz</dd>
+                <dd>{meta.filter_config?.mains_frequency ?? "—"} Hz</dd>
                 <dt>Sample rate</dt>
                 <dd>{meta.sampling_frequency} Hz</dd>
                 <dt>Window</dt>
@@ -456,7 +456,9 @@ function RecordLibrary({
         Files saved on stop recording under <code>{PROJECT_RECORDINGS_PATH}</code>. Click one to review.
       </p>
       {loading && !sessions.length ? (
-        <p className="muted">Loading recordings…</p>
+        <p className="muted" aria-busy="true">
+          Loading recordings… large files may take several seconds the first time.
+        </p>
       ) : !sessions.length ? (
         <p className="muted">No recordings yet. Use <Link to="/">Dashboard</Link> → Start recording.</p>
       ) : (

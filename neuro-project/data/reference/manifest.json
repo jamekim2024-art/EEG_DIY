@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "disclaimer": "Synthetic teaching profiles inspired by common research themes. Not real patient data and not for diagnosis.",
+  "cases": [
+    "ref_neurotypical",
+    "ref_autism_pattern",
+    "ref_adhd_pattern",
+    "ref_anxiety_pattern",
+    "ref_depression_pattern",
+    "ref_bipolar_manic_pattern",
+    "ref_ptsd_pattern",
+    "ref_epilepsy_spike_demo",
+    "ref_sleep_deprivation",
+    "ref_migraine_interictal"
+  ],
+  "updated_at": "2026-12-02T19:03:52.747641+00:00"
+}
