@@ -63,7 +63,7 @@ AD8232 GND → ESP32 GND
 
 ## Quick tests
 
-1. **Serial Monitor 115200** after reset — look for:
+1. **Serial Monitor 230400** after reset — look for:
    - `# I2C device at 0x48` → wiring OK
    - `# I2C scan: no devices found` → power, SDA, SCL, or pull-ups
    - `# ADS1015 detected at 0x48` → ready to sample

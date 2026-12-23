@@ -120,7 +120,7 @@ cd neuro-project/firmware/esp32
 python -m platformio run -t upload --upload-port COM5
 ```
 
-Serial: **115200**. Plotter series: `voltage`, `raw`, `lead_off`. Uploading from
+Serial: **230400** (firmware and backend must match; older firmware used 115200). Plotter series: `voltage`, `raw`, `lead_off`. Uploading from
 the dashboard needs PlatformIO (`pip install -r requirements-dev.txt`).
 
 ## CLI acquisition

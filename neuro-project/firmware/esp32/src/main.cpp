@@ -1,7 +1,7 @@
 /*
  * ESP32-WROOM-32 — Biosignal acquisition (neuro-project)
  * Pin map per EEG_Hardware_Cursor.md revision 1
- * CSV: timestamp_us,raw,voltage,lead_off
+ * CSV: timestamp_us,raw,voltage,lead_off @ 230400 baud, 500 Hz
  */
 
 #include <Arduino.h>
@@ -19,7 +19,14 @@ static const int PIN_LED = 25;
 static const int PIN_BUZZER = 26;
 
 static const uint32_t SAMPLE_RATE_HZ = 500;
-static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
+static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;  // 2000 us per sample
+// 115200 baud carries only ~11.5 kB/s, i.e. ~430 CSV lines/s of ~27 bytes, so the
+// old firmware could never reach 500 Hz (measured 434-443 Hz). 230400 gives ~850
+// lines/s of headroom. The backend default (config.serial_baud) must match.
+static const uint32_t SERIAL_BAUD = 230400;
+// Re-arm ADS1015 continuous mode this often, in case the chip browned out and
+// fell back to its power-on single-shot mode (it would then stop converting).
+static const uint32_t ADS_REARM_MS = 5000;
 static const uint32_t HEARTBEAT_INTERVAL_MS = 5000;
 static const uint32_t I2C_HZ = 100000UL;
 static const uint32_t I2C_HZ_SLOW = 50000UL;
@@ -194,12 +201,25 @@ static uint8_t scanI2C() {
   return found;
 }
 
+/**
+ * Put the ADS1015 in continuous-conversion mode on A0 at 1600 SPS.
+ * A new conversion is ready every 625 us, so each 2 ms sample only needs ONE
+ * short I2C read of the conversion register (~0.5 ms at 100 kHz) instead of the
+ * old single-shot cycle (write config + thresholds, poll, read: ~2 ms), which
+ * alone used up the whole 2 ms sample budget.
+ */
+static void startAdsContinuous() {
+  ads.startADCReading(ADS1X15_REG_CONFIG_MUX_SINGLE_0, /*continuous=*/true);
+  delayMicroseconds(1300);  // let the first two conversions finish
+}
+
 static bool tryBeginAds(uint8_t addr) {
   for (uint8_t attempt = 0; attempt < 3; attempt++) {
     if (ads.begin(addr, &Wire)) {
       adsI2cAddr = addr;
       ads.setGain(GAIN_ONE);
       ads.setDataRate(RATE_ADS1015_1600SPS);
+      startAdsContinuous();
       return true;
     }
     delayService(40);
@@ -212,6 +232,7 @@ static bool quickTryBeginAds(uint8_t addr) {
     adsI2cAddr = addr;
     ads.setGain(GAIN_ONE);
     ads.setDataRate(RATE_ADS1015_1600SPS);
+    startAdsContinuous();
     return true;
   }
   return false;
@@ -435,7 +456,7 @@ static void updateLeadFeedback(bool leadOff) {
 
 void setup() {
   initBuzzerGpio();
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
   delay(1000);
 
   // LO HIGH = lead off; pulldown = quiet when pins float before AD8232 drives them.
@@ -473,7 +494,7 @@ void setup() {
     startFallbackMode();
   }
 
-  diag("Sample rate target: 500 Hz (ADS1015 conversion 1600 SPS)");
+  diag("Sample rate target: 500 Hz (ADS1015 continuous 1600 SPS, serial 230400)");
   Serial.println(F("# timestamp_us,raw,voltage,lead_off"));
 
   acquisitionEnabled = true;
@@ -500,7 +521,8 @@ void loop() {
   if ((int32_t)(nowUs - nextSampleUs) >= 0) {
     const bool leadOff = lastEmittedLeadOff;
     if (adsReady) {
-      const int16_t raw = ads.readADC_SingleEnded(0);
+      // Continuous mode: read the newest finished conversion (at most 625 us old).
+      const int16_t raw = ads.getLastConversionResults();
       const float voltage = ads.computeVolts(raw);
       emitSample(nowUs, raw, voltage, leadOff);
       sampleCount++;
@@ -533,6 +555,11 @@ void loop() {
       Serial.print(F(" mode=ads addr=0x"));
       printHexAddr(adsI2cAddr);
       Serial.println();
+      static uint32_t lastRearmMs = 0;
+      if ((nowMs - lastRearmMs) >= ADS_REARM_MS) {
+        lastRearmMs = nowMs;
+        startAdsContinuous();
+      }
     }
     emitStatusHeartbeat();
   }
