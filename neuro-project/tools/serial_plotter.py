@@ -1,6 +1,6 @@
 """
 Live serial plotter window (Arduino IDE Serial Plotter style).
-Reads voltage: lines or CSV from ESP32 @ 115200 and plots in real time.
+Reads voltage: lines or CSV from ESP32 @ 230400 and plots in real time.
 Educational prototype — not a medical device.
 """
 
@@ -35,7 +35,7 @@ def parse_voltage(line: str) -> float | None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="ESP32 live voltage plotter")
     parser.add_argument("--port", default="COM5")
-    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--baud", type=int, default=230400)
     parser.add_argument("--window", type=int, default=1250, help="Samples visible (~5s @ 250Hz)")
     args = parser.parse_args()
 

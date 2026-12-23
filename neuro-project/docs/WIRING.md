@@ -45,7 +45,7 @@ Passive piezo only (no NPN): GPIO26 → piezo → GND, and rebuild with `-DBUZZE
 ## ADC settings (firmware)
 
 - ADS1015 `GAIN_ONE` (±4.096 V scale; input must stay 0–3.3 V)
-- Conversion rate 1600 SPS; host stream target **500 Hz**
-- Serial **115200** — CSV `timestamp_us,raw,voltage,lead_off`
+- ADS1015 continuous conversion at 1600 SPS; host stream **500 Hz**
+- Serial **230400** — CSV `timestamp_us,raw,voltage,lead_off`
 
 Expect `# ADS1015 detected at 0x48` after power-on.
