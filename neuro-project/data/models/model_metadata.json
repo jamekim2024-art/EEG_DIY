@@ -1,27 +1,19 @@
 {
   "model_type": "extra_trees",
-  "training_date": "2026-12-02T16:58:01.808205+00:00",
+  "training_date": "2026-12-03T16:08:46.563701+00:00",
   "data_source": "recordings",
   "session_ids": [
-    "21e19841029f",
-    "28d9257598b3",
-    "30cedf947240",
-    "4a87811d30e9",
-    "62d4e840fc46",
-    "724c779448d3",
-    "8ee1bfc5e7dd",
-    "95d5310e9006",
-    "a225054e72dd",
-    "ab488c21956c",
-    "b0a475b7505e",
-    "c640c387607d",
-    "e0f430b49092",
-    "fba7594a062b",
-    "3f6574268962",
-    "52759f011827",
-    "_test_playback",
-    "df31f0bcbe4a",
-    "testlabel01"
+    "ref_neurotypical",
+    "ref_autism_pattern",
+    "ref_adhd_pattern",
+    "ref_anxiety_pattern",
+    "ref_depression_pattern",
+    "ref_bipolar_manic_pattern",
+    "ref_ptsd_pattern",
+    "ref_epilepsy_spike_demo",
+    "ref_sleep_deprivation",
+    "ref_migraine_interictal",
+    "4814748bf2b5"
   ],
   "feature_schema_version": 3,
   "feature_list": [
@@ -45,17 +37,19 @@
     "eog_slope_ratio"
   ],
   "classes": [
+    "BLINK",
     "EYES_CLOSED",
     "EYES_OPEN",
     "REST"
   ],
   "class_counts": {
-    "EYES_CLOSED": 1083,
-    "EYES_OPEN": 642,
-    "REST": 580
+    "BLINK": 40,
+    "EYES_CLOSED": 160,
+    "EYES_OPEN": 160,
+    "REST": 80
   },
-  "n_windows": 2305,
-  "n_groups": 37,
+  "n_windows": 440,
+  "n_groups": 70,
   "cv_strategy": "trial_holdout",
   "cv_folds": 5,
   "sampling_frequency": 500.0,
@@ -66,124 +60,164 @@
   },
   "window_duration": 2.0,
   "window_step": 0.5,
-  "training_seconds": 12.09,
+  "training_seconds": 6.07,
   "previous_balanced_accuracy_cv": 0.44886284949274663,
   "validation_metrics": {
-    "balanced_accuracy_cv": 0.44886284949274663,
-    "accuracy_cv": 0.4516268980477223,
-    "f1_macro_cv": 0.4433866633943631,
+    "balanced_accuracy_cv": 0.9015625,
+    "accuracy_cv": 0.9136363636363637,
+    "f1_macro_cv": 0.8990622914560875,
     "confusion_matrix": [
       [
-        297,
-        70,
-        275
+        142,
+        8,
+        0,
+        10
       ],
       [
-        381,
-        498,
-        204
+        11,
+        149,
+        0,
+        0
       ],
       [
-        258,
-        76,
-        246
+        1,
+        0,
+        79,
+        0
+      ],
+      [
+        8,
+        0,
+        0,
+        32
       ]
     ],
     "confusion_labels": [
       "EYES_OPEN",
       "EYES_CLOSED",
-      "REST"
+      "REST",
+      "BLINK"
     ],
-    "classification_report": "              precision    recall  f1-score   support\n\n EYES_CLOSED       0.77      0.46      0.58      1083\n   EYES_OPEN       0.32      0.46      0.38       642\n        REST       0.34      0.42      0.38       580\n\n    accuracy                           0.45      2305\n   macro avg       0.48      0.45      0.44      2305\nweighted avg       0.54      0.45      0.47      2305\n",
-    "accuracy_train": 0.9830802603036877,
-    "f1_macro_train": 0.981775692671722
+    "classification_report": "              precision    recall  f1-score   support\n\n       BLINK       0.76      0.80      0.78        40\n EYES_CLOSED       0.95      0.93      0.94       160\n   EYES_OPEN       0.88      0.89      0.88       160\n        REST       1.00      0.99      0.99        80\n\n    accuracy                           0.91       440\n   macro avg       0.90      0.90      0.90       440\nweighted avg       0.91      0.91      0.91       440\n",
+    "accuracy_train": 0.9977272727272727,
+    "f1_macro_train": 0.9961298811873525
   },
   "all_models": {
     "logistic_regression": {
-      "balanced_accuracy_cv": 0.2787837889979683,
-      "accuracy_cv": 0.2915401301518438,
-      "f1_macro_cv": 0.2666283208003887,
+      "balanced_accuracy_cv": 0.8609375,
+      "accuracy_cv": 0.8795454545454545,
+      "f1_macro_cv": 0.8647036878438701,
       "confusion_matrix": [
         [
-          31,
-          403,
-          208
+          145,
+          8,
+          0,
+          7
         ],
         [
-          376,
-          396,
-          311
+          24,
+          136,
+          0,
+          0
         ],
         [
-          153,
-          182,
-          245
+          1,
+          0,
+          77,
+          2
+        ],
+        [
+          8,
+          0,
+          3,
+          29
         ]
       ],
       "confusion_labels": [
         "EYES_OPEN",
         "EYES_CLOSED",
-        "REST"
+        "REST",
+        "BLINK"
       ],
-      "classification_report": "              precision    recall  f1-score   support\n\n EYES_CLOSED       0.40      0.37      0.38      1083\n   EYES_OPEN       0.06      0.05      0.05       642\n        REST       0.32      0.42      0.36       580\n\n    accuracy                           0.29      2305\n   macro avg       0.26      0.28      0.27      2305\nweighted avg       0.29      0.29      0.29      2305\n"
+      "classification_report": "              precision    recall  f1-score   support\n\n       BLINK       0.76      0.72      0.74        40\n EYES_CLOSED       0.94      0.85      0.89       160\n   EYES_OPEN       0.81      0.91      0.86       160\n        REST       0.96      0.96      0.96        80\n\n    accuracy                           0.88       440\n   macro avg       0.87      0.86      0.86       440\nweighted avg       0.88      0.88      0.88       440\n"
     },
     "svm_rbf": {
-      "balanced_accuracy_cv": 0.3233447917785655,
-      "accuracy_cv": 0.32277657266811277,
-      "f1_macro_cv": 0.315825321046604,
+      "balanced_accuracy_cv": 0.890625,
+      "accuracy_cv": 0.8772727272727273,
+      "f1_macro_cv": 0.8648786715812633,
+      "confusion_matrix": [
+        [
+          130,
+          8,
+          0,
+          22
+        ],
+        [
+          18,
+          142,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          79,
+          0
+        ],
+        [
+          5,
+          0,
+          0,
+          35
+        ]
+      ],
+      "confusion_labels": [
+        "EYES_OPEN",
+        "EYES_CLOSED",
+        "REST",
+        "BLINK"
+      ],
+      "classification_report": "              precision    recall  f1-score   support\n\n       BLINK       0.61      0.88      0.72        40\n EYES_CLOSED       0.95      0.89      0.92       160\n   EYES_OPEN       0.84      0.81      0.83       160\n        REST       1.00      0.99      0.99        80\n\n    accuracy                           0.88       440\n   macro avg       0.85      0.89      0.86       440\nweighted avg       0.89      0.88      0.88       440\n"
+    },
+    "extra_trees": {
+      "balanced_accuracy_cv": 0.9015625,
+      "accuracy_cv": 0.9136363636363637,
+      "f1_macro_cv": 0.8990622914560875,
       "confusion_matrix": [
         [
           142,
-          133,
-          367
+          8,
+          0,
+          10
         ],
         [
-          419,
-          361,
-          303
+          11,
+          149,
+          0,
+          0
         ],
         [
-          210,
-          129,
-          241
+          1,
+          0,
+          79,
+          0
+        ],
+        [
+          8,
+          0,
+          0,
+          32
         ]
       ],
       "confusion_labels": [
         "EYES_OPEN",
         "EYES_CLOSED",
-        "REST"
+        "REST",
+        "BLINK"
       ],
-      "classification_report": "              precision    recall  f1-score   support\n\n EYES_CLOSED       0.58      0.33      0.42      1083\n   EYES_OPEN       0.18      0.22      0.20       642\n        REST       0.26      0.42      0.32       580\n\n    accuracy                           0.32      2305\n   macro avg       0.34      0.32      0.32      2305\nweighted avg       0.39      0.32      0.34      2305\n"
-    },
-    "extra_trees": {
-      "balanced_accuracy_cv": 0.44886284949274663,
-      "accuracy_cv": 0.4516268980477223,
-      "f1_macro_cv": 0.4433866633943631,
-      "confusion_matrix": [
-        [
-          297,
-          70,
-          275
-        ],
-        [
-          381,
-          498,
-          204
-        ],
-        [
-          258,
-          76,
-          246
-        ]
-      ],
-      "confusion_labels": [
-        "EYES_OPEN",
-        "EYES_CLOSED",
-        "REST"
-      ],
-      "classification_report": "              precision    recall  f1-score   support\n\n EYES_CLOSED       0.77      0.46      0.58      1083\n   EYES_OPEN       0.32      0.46      0.38       642\n        REST       0.34      0.42      0.38       580\n\n    accuracy                           0.45      2305\n   macro avg       0.48      0.45      0.44      2305\nweighted avg       0.54      0.45      0.47      2305\n",
-      "accuracy_train": 0.9830802603036877,
-      "f1_macro_train": 0.981775692671722
+      "classification_report": "              precision    recall  f1-score   support\n\n       BLINK       0.76      0.80      0.78        40\n EYES_CLOSED       0.95      0.93      0.94       160\n   EYES_OPEN       0.88      0.89      0.88       160\n        REST       1.00      0.99      0.99        80\n\n    accuracy                           0.91       440\n   macro avg       0.90      0.90      0.90       440\nweighted avg       0.91      0.91      0.91       440\n",
+      "accuracy_train": 0.9977272727272727,
+      "f1_macro_train": 0.9961298811873525
     }
   }
 }
