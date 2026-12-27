@@ -15,7 +15,7 @@ Educational prototype only — not a medical device.
 | **SDA** | ESP32 **GPIO21** | Do not swap with SCL |
 | **SCL** | ESP32 **GPIO22** | |
 | **ADDR** | **GND** | I2C address = **0x48** (firmware default) |
-| **A0** | AD8232 **OUT** via **1 kΩ** (+ 10 nF to GND) | Primary path (revision 1) |
+| **A0** | AD8232 **OUT** via **1 kΩ** (+ 10 nF to GND) | Primary path (revision 2) |
 | **A1, A2, A3** | *(leave unconnected)* | |
 
 ### Decoupling (recommended)

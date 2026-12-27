@@ -1,4 +1,4 @@
-# Wiring (ESP32-only, hardware revision 1)
+# Wiring (ESP32-only, hardware revision 2)
 
 **Contract:** [EEG_Hardware_Cursor.md](../../EEG_Hardware_Cursor.md) at repo root  
 **Full ADS1015 checklist:** [ADS1015_WIRING.md](ADS1015_WIRING.md)

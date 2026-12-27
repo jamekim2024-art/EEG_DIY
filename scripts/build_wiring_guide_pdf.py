@@ -26,7 +26,7 @@ def main() -> None:
     pdf.set_auto_page_break(auto=True, margin=12)
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(text="EEG / biosignal wiring guide (revision 1)")
+    pdf.cell(text="EEG / biosignal wiring guide (revision 2)")
     pdf.ln(10)
     pdf.set_font("Helvetica", "", 10)
     pdf.multi_cell(

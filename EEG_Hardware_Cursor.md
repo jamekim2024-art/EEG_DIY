@@ -1,7 +1,14 @@
-# EEG/ECG prototype — hardware contract (revision 1)
+# EEG/ECG prototype — hardware contract (revision 2)
 
 ## Scope and safety
-Synthetic-signal bench testing only. Never attach this breadboard to a person, even on battery power. This is not a validated EEG or medical device. AD8232 is an ECG front end; its onboard filters may attenuate EEG bands. The circuit has not been physically tested. Assumptions: classic ESP32-WROOM DevKit, ADS1015 breakout, AD8232 breakout, LM358P DIP-8, NPN transistor, active buzzer, capacitor marking 103 (10 nF). Confirm exact part markings and ratings before powering.
+Synthetic-signal bench testing only. Never attach this breadboard to a person, even on battery power. This is not a validated EEG or medical device. AD8232 is an ECG front end; its onboard filters may attenuate EEG bands. The circuit has been built on a breadboard, but its electrical safety has not been checked by a qualified person (see Build status). Assumptions: classic ESP32-WROOM DevKit, ADS1015 breakout, AD8232 breakout, LM358P DIP-8, NPN transistor, active buzzer, capacitor marking 103 (10 nF). Confirm exact part markings and ratings before powering.
+
+## Build status (updated 26 December 2026)
+- Built: the ESP32, AD8232, ADS1015, LED and buzzer circuit is assembled on a breadboard.
+- Tried on people: the device was tried on 16 adults (all above 18) during testing. This was not a safety test or a validation, and none of those recordings are used in the study "Brainwaves to Numbers".
+- Study data: all values in the study tables and charts are simulated. They were generated from the firmware test signal (`mode=fallback`), not from brain recordings.
+- Not done yet: electrical safety review (isolation, leakage current, power), calibration to microvolts at the electrodes, and comparison with a known EEG device.
+- Until the safety review is done, do not connect the device to anyone else.
 
 ## Wiring netlist (power OFF during assembly)
 Use red for 3.3 V, black for GND, orange for 5 V, green for analog, blue for SDA and yellow for SCL. Breadboard rails may be split; check continuity. GPIO numbers are not physical header positions.

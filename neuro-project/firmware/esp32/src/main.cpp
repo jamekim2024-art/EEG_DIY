@@ -1,6 +1,6 @@
 /*
  * ESP32-WROOM-32 — Biosignal acquisition (neuro-project)
- * Pin map per EEG_Hardware_Cursor.md revision 1
+ * Pin map per EEG_Hardware_Cursor.md revision 2
  * CSV: timestamp_us,raw,voltage,lead_off
  */
 
@@ -447,7 +447,7 @@ void setup() {
   setStatusLED(false);
   setBuzzer(false);
 
-  diag("neuro-project ESP32 firmware (hardware rev 1)");
+  diag("neuro-project ESP32 firmware (hardware rev 2)");
   diag("Educational prototype — NOT a medical device");
   diag("ADS1015 VDD: wire module VDD to ESP32 3.3V pin");
 #if BUZZER_DRIVE_DC
