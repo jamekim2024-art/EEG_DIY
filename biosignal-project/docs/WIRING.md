@@ -1,5 +1,7 @@
 # ESP32-only wiring (Mega + LCD removed)
 
+> **Outdated.** This describes an older version. Use [EEG_Hardware_Cursor.md](../../EEG_Hardware_Cursor.md) and [neuro-project/docs/WIRING.md](../../neuro-project/docs/WIRING.md). In particular, power the ADS1015 from **3V3**, not from GPIO19.
+
 One wire (or one part connection) per row.  
 Board: **ESP32-WROOM-32 DevKit only**.  
 Removed: Arduino Mega, HD44780 LCD, Mega 5V rail for peripherals.
@@ -29,12 +31,12 @@ Do not attach electrodes to a person while USB/mains-powered equipment is connec
 
 | From | To |
 |------|----|
-| ESP32 3.3V **or GPIO19** | ADS1015 VDD |
+| ESP32 3V3 (outdated: GPIO19) | ADS1015 VDD |
 | ESP32 3.3V | AD8232 3.3V |
-| ADS1015 VDD | 0.47 µF capacitor lead A |
-| ADS1015 GND | 0.47 µF capacitor lead B |
-| AD8232 3.3V | 10 nF capacitor lead A |
-| AD8232 GND | 10 nF capacitor lead B |
+| ESP32 3V3 | 0.47 µF capacitor lead A |
+| GND | 0.47 µF capacitor lead B |
+| ADS1015 A0 | 10 nF ceramic capacitor (103) lead A |
+| GND | 10 nF ceramic capacitor (103) lead B |
 
 ---
 
@@ -43,8 +45,8 @@ Do not attach electrodes to a person while USB/mains-powered equipment is connec
 | From | To |
 |------|----|
 | ESP32 5V | LM358 pin 8 |
-| LM358 pin 8 | 100 nF capacitor lead A |
-| LM358 pin 4 | 100 nF capacitor lead B |
+| LM358 pin 8 | 0.1 µF capacitor lead A |
+| LM358 pin 4 | 0.1 µF capacitor lead B |
 
 ---
 
@@ -130,7 +132,7 @@ Active buzzer only — no flyback diode in this build.
 | AD8232 LO- | GPIO34 |
 | Status LED | GPIO2 |
 | Buzzer (NPN base via 1k) | GPIO4 |
-| ADS1015 VDD | GPIO19 (or 3.3V) |
+| ADS1015 VDD | 3V3 (outdated: GPIO19) |
 | ADS1015 analog | A0 ← LM358 pin 1 |
 | LM358 V+ | ESP32 5V |
 

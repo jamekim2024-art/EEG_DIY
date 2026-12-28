@@ -1,5 +1,7 @@
 # Hardware notes — ESP32-only
 
+> **Outdated.** This describes an older version. Use [EEG_Hardware_Cursor.md](../../EEG_Hardware_Cursor.md) and [neuro-project/docs/WIRING.md](../../neuro-project/docs/WIRING.md). In particular, power the ADS1015 from **3V3**, not from GPIO19.
+
 Arduino Mega and LCD are **removed** from this build.
 
 See **[WIRING.md](WIRING.md)** for full one-to-one connections.
@@ -14,7 +16,7 @@ See **[WIRING.md](WIRING.md)** for full one-to-one connections.
 | AD8232 LO- | GPIO34 (input-only) |
 | Status LED | GPIO2 |
 | Buzzer (NPN) | GPIO4 |
-| ADS1015 VDD | GPIO19 (or ESP32 3.3V) |
+| ADS1015 VDD | ESP32 **3V3** (outdated: GPIO19) |
 | LM358 V+ | ESP32 **5V** (USB) |
 | AD8232 VDD | ESP32 **3.3V** |
 

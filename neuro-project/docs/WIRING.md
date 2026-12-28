@@ -5,8 +5,12 @@
 
 ## Signal path
 
-AD8232 OUT → 1 kΩ → ADS1015 A0 → 10 nF (103) to GND.  
+**On the built board: TO CONFIRM** (see [ADS1015_WIRING.md](ADS1015_WIRING.md#signal-path-to-confirm)). The contract gives:
+
+AD8232 OUT → 1 kΩ → ADS1015 A0, with 10 nF ceramic (103) from A0 to GND.  
 Optional LM358 buffer is **not** connected to A0 in the primary path.
+
+Capacitors: 10 nF (103) from A0 to GND, 0.47 µF from 3V3 to GND, 0.1 µF between LM358 pins 8 and 4.
 
 ## ESP32 pin map
 
@@ -40,12 +44,14 @@ NPN base ── 10 kΩ ──► GND   (optional)
 
 Passive piezo only (no NPN): GPIO26 → piezo → GND, and rebuild with `-DBUZZER_DRIVE_DC=0` for a 2700 Hz tone.
 
-**ADS1015 signal (direct path):** AD8232 OUT → 1 kΩ → A0, with 10 nF (103) from A0 to GND.
+**ADS1015 signal (contract path, TO CONFIRM):** AD8232 OUT → 1 kΩ → A0, with 10 nF (103) from A0 to GND.
 
 ## ADC settings (firmware)
 
 - ADS1015 `GAIN_ONE` (±4.096 V scale; input must stay 0–3.3 V)
 - Conversion rate 1600 SPS; host stream target **500 Hz**
-- Serial **115200** — CSV `timestamp_us,raw,voltage,lead_off`
+- Serial **460800** — CSV `timestamp_us,raw,voltage,lead_off`
+- No samples without the ADS1015; the test wave runs only after `cmd testwave on`
+- LED: electrode contact only; fast blink = ADS1015 missing
 
 Expect `# ADS1015 detected at 0x48` after power-on.

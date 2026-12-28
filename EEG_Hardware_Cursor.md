@@ -3,10 +3,12 @@
 ## Scope and safety
 Synthetic-signal bench testing only. Never attach this breadboard to a person, even on battery power. This is not a validated EEG or medical device. AD8232 is an ECG front end; its onboard filters may attenuate EEG bands. The circuit has been built on a breadboard, but its electrical safety has not been checked by a qualified person (see Build status). Assumptions: classic ESP32-WROOM DevKit, ADS1015 breakout, AD8232 breakout, LM358P DIP-8, NPN transistor, active buzzer, capacitor marking 103 (10 nF). Confirm exact part markings and ratings before powering.
 
-## Build status (updated 26 December 2026)
-- Built: the ESP32, AD8232, ADS1015, LED and buzzer circuit is assembled on a breadboard.
-- Tried on people: the device was tried on 16 adults (all above 18) during testing. This was not a safety test or a validation, and none of those recordings are used in the study "Brainwaves to Numbers".
+## Build status (updated 28 December 2026)
+- Built: the ESP32, AD8232, ADS1015, LED and buzzer circuit is assembled on a breadboard. Which signal path to A0 the board uses is TO CONFIRM (see [ADS1015_WIRING.md](neuro-project/docs/ADS1015_WIRING.md)).
+- Participants: 20 people were planned, reduced to 16 because of electrode cost. Recordings were saved for 14 adults, including the researcher. No recording was saved for the other two. This was not a safety test or a validation.
+- Recordings: all saved files (21 recordings) contain the firmware test wave, because the ADS1015 was not detected. None of them contains a body signal.
 - Study data: all values in the study tables and charts are simulated. They were generated from the firmware test signal (`mode=fallback`), not from brain recordings.
+- Power: the laptop ran on battery with the charger not connected. The circuit has no electrical isolation, so battery power does not make it safe to connect to a person.
 - Not done yet: electrical safety review (isolation, leakage current, power), calibration to microvolts at the electrodes, and comparison with a known EEG device.
 - Until the safety review is done, do not connect the device to anyone else.
 
@@ -55,7 +57,7 @@ ADS1015 A1/A2/A3/ALRT: unconnected. AD8232 electrode connector: no human connect
 - GPIO32/33 inputs; GPIO27 output HIGH only if wired; GPIO25/26 outputs LOW at boot. Treat lead-off as invalid acquisition when asserted; simulator behavior depends on module.
 - Read A0; preserve raw counts and volts; remove DC offset digitally. Do not assume electrode gain or convert to input microvolts without calibration. Implement optional digital 0.5–45 Hz bandpass and 50 Hz interference rejection if appropriate. Digital filtering cannot undo aliasing; validate analog bandwidth separately.
 - FFT: 512 samples, Hann window, actual sampling frequency; resolution about 0.98 Hz at 500 Hz. Compute band power (delta 0.5–4, theta 4–8, alpha 8–13, beta 13–30, gamma 30–45 Hz) with nonoverlapping boundaries. Flag limited low-frequency resolution. Do not infer mental state or diagnosis.
-- Stream batches over Wi-Fi/WebSocket with timestamp, sequence, raw count, voltage, lead-off flags, sample rate, clipping flag and source='synthetic'. Separate acquisition from networking using a bounded queue. Dashboard shows waveform, spectrum, band powers, connection status and test-mode label.
-- LED indicates acquisition status. Buzzer is a short nonblocking test/status alert only; avoid activating during sensitive measurements. No medical alarm claims.
+- Stream batches over Wi-Fi/WebSocket with timestamp, sequence, raw count, voltage, lead-off flags, sample rate, clipping flag and source (ads1015 or test_wave). Separate acquisition from networking using a bounded queue. Dashboard shows waveform, spectrum, band powers, connection status and test-mode label.
+- LED indicates electrode contact only; a fast blink means the ADS1015 is missing. Buzzer is a short nonblocking test/status alert only; avoid activating during sensitive measurements. No medical alarm claims.
 - Existing LCD: model and interface unknown. Preserve existing working LCD code; if I2C, verify voltage and address before sharing bus.
 - Acceptance: I2C scan succeeds; known synthetic frequencies match FFT within bin resolution; no unexplained clipping; sample timing measured; disconnect/reconnect handled; LED and buzzer respond to test commands; no human testing.

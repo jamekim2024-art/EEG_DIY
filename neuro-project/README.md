@@ -83,21 +83,30 @@ All settings are optional environment variables (see `.env.example`):
 
 PowerShell example: `$env:NEURO_SERIAL_PORT="COM4"; npm run start:prod`.
 
-User choices made in the dashboard — enabled bands, subject name, last serial
+User choices made in the dashboard — enabled bands, participant code, last serial
 port, demo mode, last protocol — are persisted in `data/settings.json`
 (`GET/PUT /api/settings`) and restored on restart.
 
 ## Features
 
 - Live waveform, band powers, spectrum, artifact/blink detection and classifier output over WebSocket.
-- Recording to `data/raw/<session>.csv` + `.json`, with per-sample labels.
+- Recording to `data/raw/<session>.csv` + `.json`, with per-sample labels, study period
+  (`baseline`, `after_condition`, `after_nap`) and signal source. The JSON file also holds the
+  firmware mode, the measured sample rate and any warnings. Files from before this change load
+  with source `unknown`.
+- **Recording rules**: a participant code such as `P01` is required (no names). Recording is
+  refused, and a running recording is stopped, when the ADS1015 is missing or the test wave,
+  the demo or a playback is on. Test mode allows these signals and shows a large red warning.
+- **Repetition check**: warns when the signal repeats every fixed number of samples. Check a
+  saved file with `GET /api/sessions/{id}/signal-check`.
+- Automatic training skips recordings marked as test wave, demo or playback.
 - Guided trials (`eyes_open_vs_closed`, `blink_response`, `all_states`) with buzzer cues
   (1 beep = start task, 2 = relax, 3 = finished) and automatic labelling/recording.
 - **Trial results summary**: per-trial and per-condition mean relative band power,
   classifier agreement and artifact rate. Shown live on the Dashboard (Experiment
   section), saved to `data/experiments/<session>_summary.json` and into the session
   metadata. API: `GET /api/experiment/summary`, `GET /api/sessions/{id}/summary`.
-- **Session management** (Dataset page): edit subject name / notes
+- **Session management** (Dataset page): edit participant code / notes
   (`PATCH /api/sessions/{id}`), export one or many sessions as a ZIP
   (`POST /api/sessions/export` or `GET /api/sessions/export?ids=a,b`), delete,
   view trial results.
@@ -120,13 +129,13 @@ cd neuro-project/firmware/esp32
 python -m platformio run -t upload --upload-port COM5
 ```
 
-Serial: **115200**. Plotter series: `voltage`, `raw`, `lead_off`. Uploading from
+Serial: **460800** (firmware and backend must match, so upload the new firmware before using this backend). Plotter series: `voltage`, `raw`, `lead_off`. Uploading from
 the dashboard needs PlatformIO (`pip install -r requirements-dev.txt`).
 
 ## CLI acquisition
 
 ```powershell
-python -m backend.app.cli_acquire --port COM5 --record --seconds 30
+python -m backend.app.cli_acquire --port COM5 --record --participant P01 --seconds 30
 python -m backend.app.cli_acquire --demo --seconds 10
 ```
 
