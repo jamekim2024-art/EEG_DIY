@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,8 @@ from pathlib import Path
 import serial.tools.list_ports
 
 from backend.app.config import PROJECT_ROOT
+
+log = logging.getLogger("neuro.firmware_upload")
 
 FIRMWARE_DIR = PROJECT_ROOT / "firmware" / "esp32"
 
@@ -110,7 +113,7 @@ def _resolve_platformio_cmd() -> list[str]:
 
 
 def resolve_upload_port(requested: str | None) -> str:
-    """Pick upload port; auto-select CP210x if requested port missing."""
+    """Pick the port; if the requested one is gone, use the ESP32 when it is unambiguous."""
     requested = (requested or "").strip().upper()
     available = list_serial_ports()
     detailed = list_serial_ports_detailed()
@@ -130,19 +133,19 @@ def resolve_upload_port(requested: str | None) -> str:
                 )
         return requested
 
-    guessed = guess_esp32_port()
-    if guessed:
-        if requested and requested not in available:
-            raise FirmwareUploadError(
-                f"{requested} not found. ESP32 detected on {guessed}. "
-                f"Available: {', '.join(available)}."
-            )
-        return guessed
-
-    if requested and requested not in available:
+    if requested:
+        # Only switch to a recognised USB-UART adapter, never to an arbitrary leftover port.
+        candidates = [item["device"] for item in detailed if item["esp32_candidate"]]
+        if len(candidates) == 1:
+            log.warning("%s not found; using ESP32 adapter on %s", requested, candidates[0])
+            return candidates[0]
         raise FirmwareUploadError(
             f"{requested} not found. Available ports: {', '.join(available)}."
         )
+
+    guessed = guess_esp32_port()
+    if guessed:
+        return guessed
 
     raise FirmwareUploadError(
         f"Could not identify ESP32 port. Available: {', '.join(available)}. "

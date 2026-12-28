@@ -59,7 +59,12 @@ export function ConnectionBar({
       setRecommended(r.recommended ?? null);
       const rec = r.recommended?.toUpperCase();
       const current = serialPortRef.current.trim().toUpperCase();
-      if (rec && rec !== current && (!current || current === "COM5")) {
+      const details = r.details ?? [];
+      // A saved port can disappear (board unplugged); don't keep sending it.
+      const currentMissing = !details.some((p) => p.device.toUpperCase() === current);
+      const esp32Ports = details.filter((p) => p.esp32_candidate);
+      const recIsEsp32 = esp32Ports.length === 1 && esp32Ports[0].device.toUpperCase() === rec;
+      if (rec && rec !== current && (!current || current === "COM5" || (currentMissing && recIsEsp32))) {
         onPortChangeRef.current(rec);
       }
     } catch {
@@ -95,11 +100,19 @@ export function ConnectionBar({
       onMessage("Select a COM port first (use COM5 for ESP32)", "err");
       return;
     }
-    await run(`Connected to ${port}`, async () => {
+    setBusy(true);
+    try {
       await apiPost("/disconnect").catch(() => undefined);
       await new Promise((r) => setTimeout(r, 500));
-      await apiPost("/connect/serial", { port });
-    });
+      const result = (await apiPost("/connect/serial", { port })) as { port?: string };
+      const used = result.port ?? port;
+      if (used !== port) onPortChange(used);
+      onMessage(`Connected to ${used}`, "ok");
+    } catch (e) {
+      onMessage(e instanceof Error ? e.message : "Action failed", "err");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function openUploadModal() {

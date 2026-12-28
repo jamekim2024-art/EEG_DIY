@@ -49,7 +49,10 @@ export function DashboardPage() {
     setAutoStarted(true);
     if (!prefs.hardwareMode) return;
     apiPost("/connect/serial", { port: prefs.serialPort })
-      .then(() => pushToast(`Connected to ${prefs.serialPort} — real hardware`, "ok"))
+      .then((r) => {
+        const used = (r as { port?: string }).port ?? prefs.serialPort;
+        pushToast(`Connected to ${used} — real hardware`, "ok");
+      })
       .catch((e) =>
         pushToast(
           e instanceof Error ? e.message : "Connect hardware manually (COM5, electrodes on subject)",
