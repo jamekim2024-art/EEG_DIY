@@ -52,6 +52,14 @@ export type SystemStatus = {
   playback_participant?: string;
   ads_checking?: boolean;
   recording: boolean;
+  signal_source?: string;
+  firmware_mode?: string;
+  test_mode?: boolean;
+  repeat_period_samples?: number | null;
+  recording_test_mode?: boolean;
+  recording_block_reason?: string;
+  recording_alert?: string;
+  recording_period?: string;
   recording_label?: string;
   enabled_bands?: string[];
   compare_playback_active?: boolean;

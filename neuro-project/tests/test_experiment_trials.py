@@ -91,7 +91,7 @@ def test_runtime_labels_samples_and_cues(fast_protocol, monkeypatch):
         labels.append((phase, rt.recording_label))
 
     rt.experiment.on_phase = spy
-    rt.start_experiment("fast", "pytest")
+    rt.start_experiment("fast", "P01", test_mode=True)
     assert rt.recording.active
     sid = rt.recording.session_id
     _wait_done(rt.experiment)

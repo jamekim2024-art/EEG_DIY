@@ -118,6 +118,12 @@ def session_training_row(session_id: str, scan_labels: bool = False) -> dict:
         "duration_seconds": meta.get("duration_seconds"),
         "label_counts": labels,
         "labeled_rows": labeled_rows,
+        "signal_source": meta.get("signal_source", "unknown"),
+        "firmware_mode": meta.get("firmware_mode", "unknown"),
+        "measured_sample_rate_hz": meta.get("measured_sample_rate_hz"),
+        "test_mode": meta.get("test_mode"),
+        "periods": meta.get("periods", []),
+        "warnings": meta.get("warnings", []),
     }
     if meta.get("is_reference"):
         row["is_reference"] = True

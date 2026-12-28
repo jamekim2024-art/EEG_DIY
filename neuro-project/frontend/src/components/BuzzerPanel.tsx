@@ -13,6 +13,7 @@ export function BuzzerPanel({ status, simulation }: Props) {
   const labelCue = status?.buzzer_reason === "label_cue";
   const leadBuzzer = status?.buzzer_reason === "lead" || (!status?.buzzer_reason && buzzerOn);
   const ledOn = Boolean(status?.led_active);
+  const adcMissing = hardware && status?.firmware_mode !== "unknown" && !status?.ads1015_detected;
 
   if (simulation) {
     return (
@@ -74,9 +75,13 @@ export function BuzzerPanel({ status, simulation }: Props) {
             <span className={`led-dot ${ledOn ? "on" : "off"}`} aria-hidden />
           </div>
           <div className="alert-label">Status LED</div>
-          <div className="alert-state">{ledOn ? "ON" : "OFF"}</div>
+          <div className="alert-state">{adcMissing ? "FAST BLINK" : ledOn ? "ON" : "OFF"}</div>
           <p className="alert-detail">
-            {ledOn ? "Good contact — GPIO25 LED lit." : "Lead-off — LED off; buzzer on."}
+            {adcMissing
+              ? "ADS1015 missing — no samples are sent."
+              : ledOn
+                ? "Good contact — GPIO25 LED lit."
+                : "Lead-off — LED off; buzzer on."}
           </p>
         </div>
       </div>
@@ -89,7 +94,8 @@ export function BuzzerPanel({ status, simulation }: Props) {
 
       <p className="hint rule-hint">
         Rule: <strong>Buzzer ON + LED OFF</strong> = electrodes disconnected.{" "}
-        <strong>Buzzer OFF + LED ON</strong> = ready to record.
+        <strong>Buzzer OFF + LED ON</strong> = electrode contact. <strong>LED blinking fast</strong> = ADS1015
+        missing. The LED does not show signal quality.
       </p>
     </div>
   );

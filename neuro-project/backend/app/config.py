@@ -19,7 +19,8 @@ MODELS_DIR = DATA_DIR / "models"
 @dataclass
 class AppConfig:
     sampling_rate: float = 500.0
-    serial_baud: int = 115200
+    # Must match SERIAL_BAUD in firmware/esp32/src/main.cpp.
+    serial_baud: int = 460800
     serial_port: str = "COM5"
     buffer_seconds: float = 30.0
 

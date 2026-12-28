@@ -8,18 +8,78 @@ import json
 import threading
 import uuid
 import zipfile
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
+
 from backend.app.acquisition.parser import Sample
+from backend.app.acquisition.signal_source import (
+    MIXED,
+    REPEAT_WINDOW_SAMPLES,
+    UNKNOWN,
+    find_repeat_period,
+)
 from backend.app.config import EXPERIMENTS_DIR, RAW_DIR, config, ensure_data_dirs
 from backend.app.logging_setup import get_logger
+from backend.app.participants import clean_participant_code
 
 log = get_logger(__name__)
 
 EDITABLE_FIELDS = ("participant_alias", "notes")
+PERIOD_LABELS = ("baseline", "after_condition", "after_nap")
+# Device gaps longer than this are a reset or a pause, not sampling.
+_MAX_SAMPLE_GAP_US = 10_000_000
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def with_source_defaults(meta: dict) -> dict:
+    """Fill the fields that recordings made before the post-study fixes do not have."""
+    meta.setdefault("signal_source", UNKNOWN)
+    meta.setdefault("firmware_mode", UNKNOWN)
+    meta.setdefault("measured_sample_rate_hz", None)
+    meta.setdefault("test_mode", None)
+    meta.setdefault("periods", [])
+    meta.setdefault("warnings", [])
+    return meta
+
+
+def check_csv_repetition(path: Path) -> dict:
+    """Look for a repeating signal in a saved recording, old or new."""
+    window: list[float] = []
+    checked = repeating = 0
+    periods: dict[int, int] = {}
+
+    def check() -> None:
+        nonlocal checked, repeating
+        checked += 1
+        period = find_repeat_period(window)
+        if period:
+            repeating += 1
+            periods[period] = periods.get(period, 0) + 1
+
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
+        for row in csv.DictReader(line.replace("\0", "") for line in f):
+            try:
+                window.append(float(row["voltage"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if len(window) == REPEAT_WINDOW_SAMPLES:
+                check()
+                window.clear()
+    if not checked and len(window) >= 150:
+        check()
+    return {
+        "windows_checked": checked,
+        "windows_repeating": repeating,
+        "period_samples": max(periods, key=lambda p: periods[p]) if periods else None,
+    }
 
 
 @dataclass
@@ -28,11 +88,18 @@ class SessionMetadata:
     started_at: str
     sampling_rate: float
     hardware_version: str
-    participant_alias: str = "anonymous"
+    participant_alias: str
     experiment_protocol: str = "manual"
     notes: str = ""
     ended_at: Optional[str] = None
     sample_count: int = 0
+    signal_source: str = UNKNOWN
+    firmware_mode: str = UNKNOWN
+    measured_sample_rate_hz: Optional[float] = None  # from device timestamps
+    test_mode: bool = False
+    periods: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    stop_reason: str = ""
     extra: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -49,6 +116,7 @@ class RecordingStore:
         self._writer: Optional[csv.DictWriter] = None
         self.metadata: Optional[SessionMetadata] = None
         self._count = 0
+        self._reset_tracking()
         # Samples arrive on the acquisition thread while start/stop come from the API.
         self._lock = threading.RLock()
 
@@ -56,19 +124,39 @@ class RecordingStore:
     def active(self) -> bool:
         return self._file is not None
 
+    def _reset_tracking(self) -> None:
+        self._sources: set[str] = set()
+        self._last_device_us: Optional[int] = None
+        self._rate_intervals = 0
+        self._rate_elapsed_us = 0
+        self._recent_raw: deque[float] = deque(maxlen=REPEAT_WINDOW_SAMPLES)
+        self._period = ""
+
     def start(
         self,
-        participant_alias: str = "anonymous",
+        participant_alias: str,
         protocol: str = "manual",
         notes: str = "",
+        *,
+        test_mode: bool = False,
+        signal_source: str = UNKNOWN,
+        firmware_mode: str = UNKNOWN,
     ) -> SessionMetadata:
+        """Open a recording. ``NeuroRuntime.start_recording`` decides if it is allowed."""
+        participant_alias = clean_participant_code(participant_alias)
         with self._lock:
-            return self._start_locked(participant_alias, protocol, notes)
+            self._start_locked(participant_alias, protocol, notes)
+            assert self.metadata is not None
+            self.metadata.test_mode = test_mode
+            self.metadata.signal_source = signal_source
+            self.metadata.firmware_mode = firmware_mode
+            return self.metadata
 
     def _start_locked(self, participant_alias: str, protocol: str, notes: str) -> SessionMetadata:
         self.stop()
+        self._reset_tracking()
         sid = uuid.uuid4().hex[:12]
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = _now()
         self.session_id = sid
         self._csv_path = RAW_DIR / f"{sid}.csv"
         self._meta_path = RAW_DIR / f"{sid}.json"
@@ -94,6 +182,8 @@ class RecordingStore:
                 "trial_id",
                 "stimulus_id",
                 "stimulus_label",
+                "period",
+                "source",
             ],
         )
         self._writer.writeheader()
@@ -120,19 +210,101 @@ class RecordingStore:
                 "trial_id": sample.trial_id or "",
                 "stimulus_id": sample.stimulus_id or "",
                 "stimulus_label": sample.stimulus_label or "",
+                "period": self._period,
+                "source": sample.source,
             }
         )
         self._count += 1
+        self._track(sample)
 
-    def stop(self) -> Optional[SessionMetadata]:
+    def _track(self, sample: Sample) -> None:
+        """Keep the measured rate, the sources and the repetition check up to date."""
+        assert self.metadata is not None
+        self._sources.add(sample.source)
+        if self._last_device_us is not None:
+            # micros() on the ESP32 wraps every 71.6 minutes.
+            gap = (sample.timestamp_device_us - self._last_device_us) % (1 << 32)
+            if 0 < gap <= _MAX_SAMPLE_GAP_US:
+                self._rate_intervals += 1
+                self._rate_elapsed_us += gap
+        self._last_device_us = sample.timestamp_device_us
+        self._recent_raw.append(float(sample.voltage))
+        if self._count % REPEAT_WINDOW_SAMPLES == 0:
+            period = find_repeat_period(np.fromiter(self._recent_raw, dtype=float))
+            if period:
+                self._add_repeat_warning(period)
+
+    def _add_repeat_warning(self, period: int) -> None:
+        assert self.metadata is not None
+        for w in self.metadata.warnings:
+            if w["type"] == "repeating_signal" and w["period_samples"] == period:
+                w["windows"] += 1
+                return
+        self.metadata.warnings.append(
+            {
+                "type": "repeating_signal",
+                "period_samples": period,
+                "first_seen_sample": self._count - len(self._recent_raw),
+                "windows": 1,
+                "message": f"The signal repeats every {period} samples. A real recording does not do this.",
+            }
+        )
+        log.warning("Recording %s: signal repeats every %d samples", self.session_id, period)
+
+    def set_period(self, label: str) -> list:
+        """Start a study period; an empty label only ends the current one."""
+        if label and label not in PERIOD_LABELS:
+            raise ValueError(f"Unknown period: {label}")
         with self._lock:
+            if self.metadata is None:
+                raise ValueError("Start a recording before setting a period")
+            if label != self._period:
+                self._close_period()
+                self._period = label
+                if label:
+                    self.metadata.periods.append(
+                        {
+                            "label": label,
+                            "started_at": _now(),
+                            "ended_at": None,
+                            "start_sample": self._count,
+                            "end_sample": None,
+                        }
+                    )
+            return list(self.metadata.periods)
+
+    @property
+    def period(self) -> str:
+        return self._period
+
+    def _close_period(self) -> None:
+        if self._period and self.metadata and self.metadata.periods:
+            self.metadata.periods[-1]["ended_at"] = _now()
+            self.metadata.periods[-1]["end_sample"] = self._count
+        self._period = ""
+
+    def stop(self, reason: str = "") -> Optional[SessionMetadata]:
+        with self._lock:
+            if self.metadata and reason:
+                self.metadata.stop_reason = reason
             return self._stop_locked()
 
     def _stop_locked(self) -> Optional[SessionMetadata]:
         if self._file:
             self._file.close()
         if self.metadata:
-            self.metadata.ended_at = datetime.now(timezone.utc).isoformat()
+            self._close_period()
+            self.metadata.ended_at = _now()
+            if self._sources:
+                self.metadata.signal_source = next(iter(self._sources)) if len(self._sources) == 1 else MIXED
+            if self._rate_elapsed_us:
+                self.metadata.measured_sample_rate_hz = round(
+                    self._rate_intervals * 1_000_000 / self._rate_elapsed_us, 2
+                )
+            if not self.metadata.warnings and 150 <= self._count < REPEAT_WINDOW_SAMPLES:
+                period = find_repeat_period(np.fromiter(self._recent_raw, dtype=float))
+                if period:
+                    self._add_repeat_warning(period)
             self.metadata.sample_count = self._count
             if self._meta_path:
                 self._meta_path.write_text(
@@ -162,7 +334,7 @@ class RecordingStore:
                 continue
             sid = meta.get("session_id") or p.stem
             seen.add(sid)
-            out.append(meta)
+            out.append(with_source_defaults(meta))
         for csv_path in sorted(RAW_DIR.glob("*.csv")):
             sid = csv_path.stem
             if sid in seen:
@@ -172,13 +344,15 @@ class RecordingStore:
             # Avoid reading multi‑MB recordings just to count lines.
             sample_count = max(0, csv_path.stat().st_size // 64)
             out.append(
-                {
-                    "session_id": sid,
-                    "participant_alias": "anonymous",
-                    "sample_count": sample_count,
-                    "experiment_protocol": "manual",
-                    "notes": "csv only (no metadata json)",
-                }
+                with_source_defaults(
+                    {
+                        "session_id": sid,
+                        "participant_alias": "anonymous",
+                        "sample_count": sample_count,
+                        "experiment_protocol": "manual",
+                        "notes": "csv only (no metadata json)",
+                    }
+                )
             )
         return out
 

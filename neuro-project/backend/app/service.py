@@ -15,6 +15,7 @@ from backend.app.acquisition.demo_source import DemoSyntheticSource
 from backend.app.acquisition.playback_source import FilePlaybackSource
 from backend.app.acquisition.sample_buffer import SampleBuffer
 from backend.app.acquisition.serial_reader import SerialADS1015Source
+from backend.app.acquisition.signal_source import ADS1015, DEMO, PLAYBACK, TEST_WAVE, UNKNOWN, REPEAT_WINDOW_SAMPLES, find_repeat_period
 from backend.app.config import config
 from backend.app.experiments.manager import ExperimentManager
 from backend.app.experiments.summary import aggregate_trial, save_summary, summarize_trials
@@ -30,6 +31,13 @@ from backend.app.logging_setup import get_logger
 from backend.app.storage.recordings import RecordingStore
 
 log = get_logger(__name__)
+
+# A connected converter that sends nothing for this long counts as missing.
+SIGNAL_STALL_SECONDS = 3.0
+
+
+class RecordingRefused(ValueError):
+    """The current signal may not be recorded without test mode."""
 
 
 class NeuroRuntime:
@@ -71,6 +79,104 @@ class NeuroRuntime:
         self.last_experiment_summary: Optional[Dict] = None
         self.started_at = time.time()
         self._last_analysis_error_log = 0.0
+        self._recording_stop_reason: str = ""  # set when a running recording must end
+        self._recording_started_at: float = 0.0
+        self.recording_alert: str = ""  # shown until the next recording starts
+        self._repeat_period: Optional[int] = None
+
+    # ---- signal source and recording rules ------------------------------------
+
+    def signal_source(self) -> str:
+        """What the current samples are: one of ``signal_source.SOURCES``."""
+        src = self.source
+        if self.demo_mode:
+            return DEMO
+        if self.playback_mode:
+            return PLAYBACK
+        if src is None or not src.connected:
+            return UNKNOWN
+        return getattr(getattr(src, "stats", None), "signal_source", UNKNOWN)
+
+    def firmware_mode(self) -> str:
+        if self.demo_mode or self.playback_mode or self.source is None:
+            return "unknown"
+        return getattr(getattr(self.source, "stats", None), "firmware_mode", "unknown")
+
+    def recording_block_reason(self) -> str:
+        """Why the current signal is not a real measurement; empty if it is."""
+        source = self.signal_source()
+        if source == ADS1015:
+            stats = getattr(self.source, "stats", None)
+            last = max(getattr(stats, "last_sample_at", 0.0), self._recording_started_at)
+            if self.recording.active and time.time() - last > SIGNAL_STALL_SECONDS:
+                return f"No samples arrived for {SIGNAL_STALL_SECONDS:.0f} seconds"
+            return ""
+        if source == TEST_WAVE:
+            return "The ESP32 is sending its test wave, not a measurement"
+        if source == DEMO:
+            return "The demo signal is on, not a measurement"
+        if source == PLAYBACK:
+            return "An old recording is being played back, not a measurement"
+        if self.source is None or not self.source.connected:
+            return "The ESP32 is not connected"
+        if self.firmware_mode() == "no_adc":
+            return "The ADS1015 is missing"
+        return "The ESP32 has not confirmed that the ADS1015 is working"
+
+    def start_recording(
+        self,
+        participant_code: str,
+        protocol: str = "manual",
+        notes: str = "",
+        test_mode: bool = False,
+    ):
+        if not test_mode:
+            reason = self.recording_block_reason()
+            if reason:
+                raise RecordingRefused(f"Recording refused: {reason}. Choose test mode to record it as test data.")
+        self._recording_stop_reason = ""
+        self.recording_alert = ""
+        self._recording_started_at = time.time()
+        return self.recording.start(
+            participant_code,
+            protocol,
+            notes,
+            test_mode=test_mode,
+            signal_source=self.signal_source(),
+            firmware_mode=self.firmware_mode(),
+        )
+
+    def _recording_is_test(self) -> bool:
+        meta = self.recording.metadata
+        return bool(meta and meta.test_mode)
+
+    def enforce_recording_source(self) -> None:
+        """Stop a normal recording as soon as its signal is no longer a measurement."""
+        if not self.recording.active or self._recording_is_test():
+            return
+        reason = self._recording_stop_reason or self.recording_block_reason()
+        if not reason:
+            return
+        self._recording_stop_reason = reason  # rejects any sample that arrives meanwhile
+        self.recording_alert = f"Recording stopped: {reason}."
+        log.warning(self.recording_alert)
+        if self.experiment.active:
+            self.stop_experiment()
+        if self.recording.active:
+            self.recording.stop(reason)
+
+    def set_test_wave(self, on: bool) -> None:
+        """Ask the ESP32 to start or stop its synthetic test wave."""
+        src = self._hardware_source()
+        if src is None:
+            raise ValueError("Connect the ESP32 first")
+        if not src.send_command(f"# cmd testwave {'on' if on else 'off'}"):
+            raise ValueError("Could not send the command to the ESP32")
+
+    def test_mode_on(self) -> bool:
+        return self.demo_mode or self.signal_source() == TEST_WAVE or (
+            self.recording.active and self._recording_is_test()
+        )
 
     def connect_serial(self, port: Optional[str] = None) -> None:
         with self._serial_connect_lock:
@@ -227,11 +333,11 @@ class NeuroRuntime:
 
     # ---- guided experiments -------------------------------------------------
 
-    def start_experiment(self, protocol: str, participant_alias: str = "anonymous") -> Dict:
+    def start_experiment(self, protocol: str, participant_alias: str, test_mode: bool = False) -> Dict:
         self.stop_experiment()
         if not self.recording.active:
             # Trials are only useful for training if the samples are saved with labels.
-            self.recording.start(participant_alias, protocol, "auto-started by experiment")
+            self.start_recording(participant_alias, protocol, "auto-started by experiment", test_mode)
             self._experiment_owns_recording = True
         self.experiment.start(protocol, self.recording.session_id)
         return self.experiment.get_state()
@@ -257,7 +363,7 @@ class NeuroRuntime:
             self._finish_experiment_summary(phase)
         if phase in ("done", "stopped") and self._experiment_owns_recording:
             self._experiment_owns_recording = False
-            self.recording.stop()
+            self.recording.stop(self._recording_stop_reason)
         if phase in ("done", "stopped"):
             self.maybe_auto_retrain()
 
@@ -338,6 +444,9 @@ class NeuroRuntime:
         if self._analysis_thread and self._analysis_thread.is_alive():
             self._analysis_thread.join(timeout=3.0)
         self._analysis_thread = None
+        if self.recording.active and not self._recording_is_test():
+            self._recording_stop_reason = "The signal source was disconnected"
+            self.enforce_recording_source()
         if self.source:
             try:
                 self.source.stop()
@@ -353,6 +462,7 @@ class NeuroRuntime:
         self._bands_ema = {}
         self._last_display_bands = {}
         self._stop.clear()
+        self._repeat_period = None
         self._stable_lead_status = "waiting"
         self._lead_candidate = "waiting"
         self._lead_candidate_since = 0.0
@@ -481,8 +591,17 @@ class NeuroRuntime:
         interval = 1.0 / config.analysis_update_hz
         while not self._stop.is_set():
             try:
+                self.enforce_recording_source()
                 seconds = self._analysis_window_seconds()
                 x = self.buffer.get_voltage_array(seconds)
+                self._repeat_period = find_repeat_period(x[-REPEAT_WINDOW_SAMPLES:])
+                if x.size == 0:
+                    # Converter lost or signal switched: do not keep showing the old one.
+                    self._bands_ema = {}
+                    self._last_display_bands = {}
+                    with self._lock:
+                        self.latest_payload = {}
+                        self._cached_waveform = {}
                 lead_off = self._effective_lead_off()
                 eff = self.buffer.effective_rate_hz() or config.sampling_rate
                 if self.playback_mode and self.playback:
@@ -502,10 +621,6 @@ class NeuroRuntime:
                     self._last_analysis_error_log = now
                     log.warning("analysis loop iteration failed", exc_info=True)
             self._stop.wait(interval)
-
-    def _firmware_fallback(self) -> bool:
-        stats = getattr(self.source, "stats", None)
-        return bool(stats and getattr(stats, "fallback_mode", False))
 
     def _effective_lead_off(self) -> bool:
         stats = getattr(self.source, "stats", None)
@@ -556,24 +671,20 @@ class NeuroRuntime:
         return False, None
 
     def _ads_status_label(self) -> tuple[bool, bool, str]:
-        """Returns (ads_detected, fallback_mode, ads_ui_state: ok|checking|missing|fallback)."""
+        """Returns (ads_detected, fallback_mode, ads_ui_state: ok|checking|missing)."""
         src = self.source
         stats = getattr(src, "stats", None)
         if self.demo_mode or self.playback_mode:
             return True, False, "ok"
         if not src or not getattr(src, "connected", False):
             return False, False, "checking"
+        # Only the firmware's own report counts; arriving samples may be the test wave.
         fb = bool(getattr(stats, "fallback_mode", False))
-        ads = bool(getattr(stats, "ads_detected", False))
-        received = getattr(stats, "received", 0) if stats else 0
-        status_seen = bool(getattr(stats, "status_seen", False)) if stats else False
-        if fb:
-            return False, True, "fallback"
-        if ads or received > 20:
-            return True, False, "ok"
-        if status_seen:
-            return False, False, "checking"
-        return False, False, "checking"
+        if getattr(stats, "ads_detected", False):
+            return True, fb, "ok"
+        if self.firmware_mode() == "unknown":
+            return False, fb, "checking"
+        return False, fb, "missing"
 
     def get_status(self) -> Dict:
         src = self.source
@@ -593,19 +704,28 @@ class NeuroRuntime:
             "i2c_diag": i2c_diag,
             "ads_recovery_hint":
                 "ADS1015: VDD 3.3V, GND, SDA GPIO21, SCL GPIO22, ADDR→GND (0x48). "
-                "Signal: AD8232 OUT → 1 kΩ → A0 (+ 10 nF to GND).",
-            "sample_rate_hz": round(eff or config.sampling_rate, 1),
+                "Signal path to A0: TO CONFIRM (see docs/ADS1015_WIRING.md).",
+            "sample_rate_hz": round(eff, 1),
+            "signal_source": self.signal_source(),
+            "firmware_mode": self.firmware_mode(),
+            "test_mode": self.test_mode_on(),
+            "repeat_period_samples": self._repeat_period,
             "lead_status": lead,
             "buzzer_active": buzzer_active,
             "buzzer_reason": buzzer_reason,
             "buzzer_cue_count": self._cue_count,
-            "led_active": lead == "connected" and hw,
+            "led_active": lead == "connected" and hw and ads_ok,
             "demo_mode": self.demo_mode,
             "simulation_mode": self.demo_mode or self.playback_mode,
             "playback_mode": self.playback_mode,
             "playback_session": getattr(self.playback, "session_id", None),
             "playback_participant": getattr(self.playback, "_participant", None) if self.playback else None,
+            "playback_source": getattr(self.playback, "recorded_source", None),
             "recording": self.recording.active,
+            "recording_test_mode": self.recording.active and self._recording_is_test(),
+            "recording_block_reason": self.recording_block_reason(),
+            "recording_alert": self.recording_alert,
+            "recording_period": self.recording.period,
             "recording_label": self.recording_label,
             "experiment": self.experiment.get_state(),
             "received_samples": getattr(stats, "received", 0) if stats else self.buffer.size(),
@@ -675,6 +795,11 @@ class NeuroRuntime:
     def on_sample_for_recording(self, sample) -> None:
         if not self.recording.active:
             return
+        if not self._recording_is_test():
+            if not self._recording_stop_reason and sample.source != ADS1015:
+                self._recording_stop_reason = self.recording_block_reason() or "The signal source changed"
+            if self._recording_stop_reason:
+                return  # the analysis loop closes the recording
         if self.recording_label or self._experiment_trial_id:
             sample = replace(
                 sample,

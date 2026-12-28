@@ -11,6 +11,7 @@ from typing import Callable, List, Optional
 from backend.app.acquisition.base_source import BaseSignalSource
 from backend.app.acquisition.parser import Sample
 from backend.app.acquisition.sample_buffer import SampleBuffer
+from backend.app.acquisition.signal_source import MIXED, PLAYBACK, UNKNOWN
 from backend.app.config import RAW_DIR, config
 
 
@@ -31,6 +32,7 @@ class FilePlaybackSource(BaseSignalSource):
         self._voltages: List[float] = []
         self._rate = config.sampling_rate
         self._participant = "unknown"
+        self.recorded_source = UNKNOWN  # what the replayed file says it holds
         self._index = 0
 
     @property
@@ -47,14 +49,17 @@ class FilePlaybackSource(BaseSignalSource):
         if not csv_path.exists():
             raise FileNotFoundError(f"Session CSV not found: {csv_path}")
         self._voltages = []
+        found: set[str] = set()
         with open(csv_path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 if "voltage" not in row:
                     raise ValueError(f"CSV missing voltage column: {csv_path}")
                 self._voltages.append(float(row["voltage"]))
+                found.add((row.get("source") or UNKNOWN).strip())
         if not self._voltages:
             raise ValueError(f"Session {self.session_id} CSV has no data rows")
+        self.recorded_source = found.pop() if len(found) == 1 else MIXED
         if meta_path.exists():
             import json
 
@@ -123,6 +128,7 @@ class FilePlaybackSource(BaseSignalSource):
                     lead_off=False,
                     timestamp_host=host_t,
                     session_id=session_id,
+                    source=PLAYBACK,
                 )
             )
         buffer.clear()
@@ -147,6 +153,7 @@ class FilePlaybackSource(BaseSignalSource):
                 voltage=v,
                 lead_off=False,
                 session_id=self.session_id,
+                source=PLAYBACK,
             )
             self.buffer.append(sample)
             if self.on_sample:

@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from backend.app.acquisition.signal_source import ADS1015, UNKNOWN
 from backend.app.config import PROCESSED_DIR, RAW_DIR, config
 from backend.app.storage.session_paths import session_csv_path, session_meta_path
 from backend.app.logging_setup import get_logger
@@ -182,6 +183,15 @@ def load_session_windows_cached(session_id: str, fallback_label: Optional[str] =
     return sw
 
 
+def _is_generated_signal(session_id: str) -> bool:
+    """True if the metadata says the recording is not (only) a real measurement."""
+    try:
+        meta = json.loads(session_meta_path(session_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(meta, dict) and meta.get("signal_source", UNKNOWN) not in (ADS1015, UNKNOWN)
+
+
 def build_recorded_dataset(
     min_windows_per_class: int = 3,
     session_ids: Optional[List[str]] = None,
@@ -193,6 +203,8 @@ def build_recorded_dataset(
         targets = [sid for sid in session_ids if session_csv_path(sid).exists()]
     else:
         targets = [p.stem for p in sorted(RAW_DIR.glob("*.json")) if (RAW_DIR / f"{p.stem}.csv").exists()]
+        # Test wave, demo and playback recordings train a model only if chosen by hand.
+        targets = [sid for sid in targets if not _is_generated_signal(sid)]
 
     parts: List[SessionWindows] = []
     for sid in targets:

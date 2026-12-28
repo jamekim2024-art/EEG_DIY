@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SectionKey, DashboardPrefs } from "../hooks/useDashboardPrefs";
-import { PROJECT_RECORDINGS_PATH } from "../lib/sessions";
+import { isParticipantCode, PROJECT_RECORDINGS_PATH } from "../lib/sessions";
 import { apiGet, apiPost } from "../hooks/useLiveStream";
 import { ConnectionBar } from "./ConnectionBar";
 import { describeResult, trainInBackground } from "../lib/training";
@@ -18,6 +18,13 @@ const SECTION_LABELS: { key: SectionKey; label: string }[] = [
 ];
 
 const TRIAL_CAP = 20;
+
+const PERIODS = [
+  { value: "baseline", label: "Baseline" },
+  { value: "after_condition", label: "After condition" },
+  { value: "after_nap", label: "After nap" },
+  { value: "", label: "End period" },
+];
 
 const EXPERIMENTS: {
   protocol: string;
@@ -58,6 +65,8 @@ type Props = {
   onToggleSection: (key: SectionKey) => void;
   onResetSections: () => void;
   onMessage: (text: string, type?: "ok" | "err" | "info") => void;
+  testMode: boolean;
+  onTestModeChange: (on: boolean) => void;
 };
 
 export function DashboardSidebar({
@@ -69,6 +78,8 @@ export function DashboardSidebar({
   onToggleSection,
   onResetSections,
   onMessage,
+  testMode,
+  onTestModeChange,
 }: Props) {
   async function safeAction(label: string, path: string, body?: unknown) {
     if (backendOnline === false) {
@@ -99,13 +110,17 @@ export function DashboardSidebar({
     }
   }
   const experimentActive = Boolean(status?.experiment?.active);
-  const [subjectName, setSubjectName] = useState("subject_a");
+  const [participantCode, setParticipantCode] = useState("");
+  const codeOk = isParticipantCode(participantCode);
+  const blockReason = testMode ? "" : status?.recording_block_reason ?? "";
+  const cannotRecord = actionsDisabled || !codeOk || Boolean(blockReason);
+  const testWaveOn = status?.signal_source === "test_wave";
   useEffect(() => {
     let cancelled = false;
     apiGet("/settings")
       .then((s) => {
         const alias = (s as AppSettings).participant_alias;
-        if (!cancelled && alias && alias !== "anonymous") setSubjectName(alias);
+        if (!cancelled && alias) setParticipantCode(alias);
       })
       .catch(() => undefined);
     return () => {
@@ -231,14 +246,49 @@ export function DashboardSidebar({
       <div className="card">
         <h3 className="card-title">Recording &amp; labels</h3>
         <label className="field">
-          <span>Subject name</span>
+          <span>Participant code (required, never a name)</span>
           <input
             type="text"
-            value={subjectName}
-            onChange={(e) => setSubjectName(e.target.value)}
-            placeholder="participant alias"
+            value={participantCode}
+            onChange={(e) => setParticipantCode(e.target.value.toUpperCase())}
+            placeholder="P01"
+            maxLength={7}
+            aria-invalid={participantCode !== "" && !codeOk}
           />
         </label>
+        {!codeOk && <p className="hint">Enter a code such as P01 before recording.</p>}
+        <label className="check-row">
+          <input type="checkbox" checked={testMode} onChange={(e) => onTestModeChange(e.target.checked)} />
+          Test mode (allow recording a generated signal)
+        </label>
+        {testMode && status?.esp32_connected && (
+          <button
+            type="button"
+            className="btn ghost btn-block"
+            disabled={actionsDisabled}
+            onClick={() =>
+              safeAction(testWaveOn ? "Test wave stop sent" : "Test wave start sent", "/testwave", { on: !testWaveOn })
+            }
+          >
+            {testWaveOn ? "Stop ESP32 test wave" : "Start ESP32 test wave"}
+          </button>
+        )}
+        {blockReason && !status?.recording && <p className="hint source-warn">Cannot record: {blockReason}.</p>}
+        <p className="hint">Study period (while recording)</p>
+        <div className="label-chip-row">
+          {PERIODS.map((p) => (
+            <button
+              key={p.value || "end"}
+              type="button"
+              className={`btn chip ${p.value && status?.recording_period === p.value ? "active" : "ghost"}`}
+              disabled={actionsDisabled || !status?.recording}
+              onClick={() => safeAction(p.value ? `Period: ${p.label}` : "Period ended", "/recording/period", { period: p.value })}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <p className="hint">Label</p>
         <div className="label-chip-row">
           {["BLINK", "EYES_OPEN", "EYES_CLOSED", "REST", ""].map((l) => (
             <button
@@ -255,11 +305,12 @@ export function DashboardSidebar({
         <div className="btn-stack">
           <button
             className="btn secondary"
-            disabled={actionsDisabled}
+            disabled={cannotRecord || status?.recording}
             onClick={() =>
               safeAction("Recording started", "/recording/start", {
-                participant_alias: subjectName,
+                participant_alias: participantCode,
                 protocol: "manual",
+                test_mode: testMode,
               })
             }
           >
@@ -296,11 +347,12 @@ export function DashboardSidebar({
               <button
                 type="button"
                 className="btn secondary btn-block"
-                disabled={actionsDisabled || experimentActive}
+                disabled={cannotRecord || experimentActive}
                 onClick={() =>
                   safeAction(`${e.label} trials started`, "/experiment/start", {
                     protocol: e.protocol,
-                    participant_alias: subjectName,
+                    participant_alias: participantCode,
+                    test_mode: testMode,
                   })
                 }
               >

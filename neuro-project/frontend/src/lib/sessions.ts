@@ -10,6 +10,9 @@ export type SessionMeta = {
   ended_at?: string;
   notes?: string;
   sampling_rate?: number;
+  signal_source?: string;
+  measured_sample_rate_hz?: number | null;
+  warnings?: { type: string; period_samples?: number; message?: string }[];
   labeled_rows?: number | null;
   label_counts?: Record<string, number>;
   duration_seconds?: number;
@@ -17,6 +20,24 @@ export type SessionMeta = {
   reference_category?: string;
   reference_title?: string;
 };
+
+const SOURCE_TEXT: Record<string, string> = {
+  ads1015: "ADS1015",
+  test_wave: "TEST WAVE",
+  demo: "Demo signal",
+  playback: "Playback",
+  mixed: "Mixed sources",
+  unknown: "Unknown",
+};
+
+export function formatSource(source?: string) {
+  return SOURCE_TEXT[source ?? "unknown"] ?? source ?? "Unknown";
+}
+
+/** Same rule as backend/app/participants.py */
+export function isParticipantCode(value: string) {
+  return /^[A-Z]{1,3}[0-9]{1,4}$/.test(value.trim().toUpperCase());
+}
 
 export function formatSessionWhen(iso?: string) {
   if (!iso) return "—";

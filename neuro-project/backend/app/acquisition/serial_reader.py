@@ -12,6 +12,7 @@ import serial
 from backend.app.acquisition.base_source import BaseSignalSource
 from backend.app.acquisition.parser import Sample, parse_firmware_diag, parse_line
 from backend.app.acquisition.sample_buffer import SampleBuffer
+from backend.app.acquisition.signal_source import ADS1015, TEST_WAVE, UNKNOWN
 from backend.app.config import config
 from backend.app.logging_setup import get_logger
 
@@ -32,6 +33,21 @@ class SerialStats:
     lead_off_reported: Optional[bool] = None
     status_seen: bool = False
     i2c_diag: str = ""
+    mode_seen: bool = False  # firmware has said which signal it is sending
+    last_sample_at: float = 0.0
+
+    @property
+    def firmware_mode(self) -> str:
+        """``ads``, ``test_wave``, ``no_adc`` or ``unknown`` (nothing reported yet)."""
+        if not self.mode_seen:
+            return "unknown"
+        if self.fallback_mode:
+            return "test_wave"
+        return "ads" if self.ads_detected else "no_adc"
+
+    @property
+    def signal_source(self) -> str:
+        return {"ads": ADS1015, "test_wave": TEST_WAVE}.get(self.firmware_mode, UNKNOWN)
 
 
 class SerialADS1015Source(BaseSignalSource):
@@ -70,6 +86,7 @@ class SerialADS1015Source(BaseSignalSource):
         self._stop.clear()
         self.stats.ads_detected = False
         self.stats.fallback_mode = False
+        self.stats.mode_seen = False
         try:
             # dsrdtr=False so CP210x does not hold ESP32 EN in reset (blank serial / ADS "off")
             self._ser = serial.Serial(
@@ -134,10 +151,34 @@ class SerialADS1015Source(BaseSignalSource):
             log.warning("Serial write failed (%s)", line.strip(), exc_info=True)
             return False
 
+    def _apply_diag(self, diag: dict) -> None:
+        self.stats.status_seen = True
+        before = self.stats.firmware_mode
+        if "i2c_diag" in diag:
+            self.stats.i2c_diag = str(diag["i2c_diag"])
+        if "ads_detected" in diag:
+            self.stats.ads_detected = bool(diag["ads_detected"])
+        if "fallback_mode" in diag:
+            self.stats.fallback_mode = bool(diag["fallback_mode"])
+            self.stats.mode_seen = True
+        if "lead_off" in diag:
+            reported = bool(diag["lead_off"])
+            self.stats.lead_off_reported = reported
+            self._last_lead_heartbeat_value = reported
+            self._last_lead_heartbeat_change = time.time()
+        if self.stats.firmware_mode != before:
+            log.info("Firmware mode: %s -> %s", before, self.stats.firmware_mode)
+            # Never analyse or draw two different signals as one.
+            self.buffer.clear()
+
     def _run(self) -> None:
         assert self._ser is not None
+        next_status_request = 0.0
         while not self._stop.is_set():
             try:
+                if not self.stats.mode_seen and time.time() >= next_status_request:
+                    next_status_request = time.time() + 1.0
+                    self.send_command("# cmd status")
                 raw = self._ser.readline()
                 if not raw:
                     continue
@@ -145,18 +186,7 @@ class SerialADS1015Source(BaseSignalSource):
                 if line.startswith("#"):
                     diag = parse_firmware_diag(line)
                     if diag:
-                        self.stats.status_seen = True
-                        if "i2c_diag" in diag:
-                            self.stats.i2c_diag = str(diag["i2c_diag"])
-                        if "ads_detected" in diag:
-                            self.stats.ads_detected = bool(diag["ads_detected"])
-                        if "fallback_mode" in diag:
-                            self.stats.fallback_mode = bool(diag["fallback_mode"])
-                        if "lead_off" in diag:
-                            reported = bool(diag["lead_off"])
-                            self.stats.lead_off_reported = reported
-                            self._last_lead_heartbeat_value = reported
-                            self._last_lead_heartbeat_change = time.time()
+                        self._apply_diag(diag)
                     continue
                 sample = parse_line(line)
                 if sample is None:
@@ -174,6 +204,9 @@ class SerialADS1015Source(BaseSignalSource):
                 self._last_ts = sample.timestamp_device_us
                 self.stats.last_device_ts = sample.timestamp_device_us
                 self.stats.received += 1
+                self.stats.last_sample_at = time.time()
+                # Serial lines arrive in order, so the last reported mode applies.
+                sample.source = self.stats.signal_source
                 self.buffer.append(sample)
                 self.stats.effective_hz = self.buffer.effective_rate_hz()
                 if self.on_sample:

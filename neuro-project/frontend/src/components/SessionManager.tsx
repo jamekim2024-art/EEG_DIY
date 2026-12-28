@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { apiUrl } from "../hooks/apiClient";
 import { apiDelete, apiGet, apiPatch } from "../hooks/useLiveStream";
-import { formatDuration, formatSessionWhen, type SessionMeta } from "../lib/sessions";
+import { formatDuration, formatSessionWhen, formatSource, type SessionMeta } from "../lib/sessions";
 import type { ExperimentSummaryDoc } from "../types";
 import { ExperimentResultsTable } from "./ExperimentResults";
 
@@ -27,7 +27,13 @@ export function SessionManager({ sessions, selectedIds, onChanged, onMessage }: 
   async function saveEdit(id: string) {
     setBusy(true);
     try {
-      await apiPatch(`/sessions/${encodeURIComponent(id)}`, draft);
+      const old = sessions.find((s) => s.session_id === id);
+      // Old recordings may hold an alias that is not a code; notes can still be edited.
+      const { participant_alias, notes } = draft;
+      await apiPatch(
+        `/sessions/${encodeURIComponent(id)}`,
+        participant_alias === (old?.participant_alias ?? "") ? { notes } : { participant_alias, notes }
+      );
       onMessage(`Session ${id} updated`, "ok");
       setEditing(null);
       onChanged();
@@ -95,9 +101,10 @@ export function SessionManager({ sessions, selectedIds, onChanged, onMessage }: 
           <caption className="sr-only">Recorded sessions</caption>
           <thead>
             <tr>
-              <th scope="col">Subject</th>
+              <th scope="col">Participant</th>
               <th scope="col">Notes</th>
               <th scope="col">Protocol</th>
+              <th scope="col">Source</th>
               <th scope="col">When</th>
               <th scope="col">Length</th>
               <th scope="col">
@@ -113,7 +120,7 @@ export function SessionManager({ sessions, selectedIds, onChanged, onMessage }: 
                   <td>
                     {isEditing ? (
                       <input
-                        aria-label="Subject name"
+                        aria-label="Participant code"
                         maxLength={64}
                         value={draft.participant_alias}
                         onChange={(e) => setDraft((d) => ({ ...d, participant_alias: e.target.value }))}
@@ -138,6 +145,16 @@ export function SessionManager({ sessions, selectedIds, onChanged, onMessage }: 
                     )}
                   </td>
                   <td>{s.experiment_protocol ?? "manual"}</td>
+                  <td>
+                    <span className={s.signal_source === "ads1015" ? "" : "source-warn"}>
+                      {formatSource(s.signal_source)}
+                    </span>
+                    {s.warnings?.map((w) => (
+                      <div key={`${w.type}-${w.period_samples}`} className="hint source-warn">
+                        {w.message ?? w.type}
+                      </div>
+                    ))}
+                  </td>
                   <td>{formatSessionWhen(s.started_at)}</td>
                   <td>{formatDuration(s.duration_seconds, s.sample_count, s.sampling_rate)}</td>
                   <td>

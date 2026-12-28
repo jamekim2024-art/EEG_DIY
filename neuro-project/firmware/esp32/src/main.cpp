@@ -1,7 +1,11 @@
 /*
  * ESP32-WROOM-32 — Biosignal acquisition (neuro-project)
  * Pin map per EEG_Hardware_Cursor.md revision 2
- * CSV: timestamp_us,raw,voltage,lead_off
+ * CSV: timestamp_us,raw,voltage,lead_off @ 460800 baud
+ *
+ * Samples are sent only while the ADS1015 answers. If it is missing the firmware
+ * sends no samples, prints an error, blinks the LED fast and keeps retrying.
+ * The synthetic test wave runs only after the host sends "cmd testwave on".
  */
 
 #include <Arduino.h>
@@ -20,6 +24,9 @@ static const int PIN_BUZZER = 26;
 
 static const uint32_t SAMPLE_RATE_HZ = 500;
 static const uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
+// 115200 baud carries about 443 lines/s of 26 characters. Must match serial_baud
+// in backend/app/config.py.
+static const uint32_t SERIAL_BAUD = 460800;
 static const uint32_t HEARTBEAT_INTERVAL_MS = 5000;
 static const uint32_t I2C_HZ = 100000UL;
 static const uint32_t I2C_HZ_SLOW = 50000UL;
@@ -49,7 +56,7 @@ static uint32_t lastHeartbeatMs = 0;
 static uint32_t sampleCount = 0;
 static bool acquisitionEnabled = false;
 static bool adsReady = false;
-static bool adsFallbackMode = false;
+static bool testWaveOn = false;
 static bool prevLeadOff = false;
 static uint32_t buzzerUntilMs = 0;
 /** While set, lead-off continuous buzz is suppressed so trial cue beeps are audible. */
@@ -61,16 +68,22 @@ static uint32_t leadLowSinceMs = 0;
 static const uint32_t LEAD_DEBOUNCE_MS = 40;
 static const uint32_t LEAD_RELEASE_DEBOUNCE_MS = 60;
 static bool lastEmittedLeadOff = false;
-static float fallbackPhase = 0.0f;
+static float testWavePhase = 0.0f;
 static uint32_t bootMs = 0;
-static uint32_t lastAdsQuickProbeMs = 0;
-static const uint32_t ADS_QUICK_PROBE_MS = 15000;
+static uint32_t lastAdsRetryMs = 0;
+static uint8_t adsRetryCount = 0;
+static const uint32_t ADS_RETRY_MS = 2000;
+static const uint8_t ADS_FULL_INIT_EVERY = 10;  // full bus recovery + scan every 10th retry
+static const uint32_t ADS_READ_TIMEOUT_US = 10000;
+static const uint32_t LED_FAST_BLINK_MS = 100;
 static uint32_t i2cClockHz = I2C_HZ;
 static String hostLineBuf;
 
 static void delayService(uint32_t ms);
 static void pollHostCommands();
 static void tickBuzzer();
+static void setTestWave(bool on);
+static void emitStatus();
 
 static void diag(const char *msg) {
   Serial.print(F("# "));
@@ -217,7 +230,7 @@ static bool quickTryBeginAds(uint8_t addr) {
   return false;
 }
 
-/** Fast single-pass ADS check — no I2C rescan, for heartbeat while in fallback. */
+/** Fast single-pass ADS check, no I2C rescan. */
 static bool quickProbeAds() {
   pollHostCommands();
   tickBuzzer();
@@ -225,8 +238,7 @@ static bool quickProbeAds() {
     if (quickTryBeginAds(ADS_ADDRS[i])) {
       Serial.print(F("# ADS1015 detected at 0x"));
       printHexAddr(adsI2cAddr);
-      Serial.println(F(" (quick probe)"));
-      diag("mode=ads");
+      Serial.println(F(" (retry)"));
       return true;
     }
   }
@@ -243,7 +255,6 @@ static bool probeAdsOnCurrentBus() {
       Serial.print(pinSda);
       Serial.print(F(" SCL=GPIO"));
       Serial.println(pinScl);
-      diag("mode=ads");
       return true;
     }
   }
@@ -271,14 +282,55 @@ static bool initAds1015() {
   return false;
 }
 
-static void adsMissingHint() {
-  diag("ADS1015 not found — using synthetic fallback so bands/trace stay live");
+static void adsMissingError() {
+  diag("ERROR: ADS1015 not found - no samples are sent. Check VDD=3V3, GND, SDA=GPIO21, SCL=GPIO22, ADDR=GND");
 }
 
-static void startFallbackMode() {
-  adsFallbackMode = true;
-  adsReady = false;
-  diag("mode=fallback");
+/** Signal the host is receiving. Printed before the first sample of each mode. */
+static const char *modeName() {
+  if (testWaveOn) return "test_wave";
+  return adsReady ? "ads" : "no_adc";
+}
+
+static void announceMode() {
+  Serial.print(F("# mode="));
+  Serial.println(modeName());
+  emitStatus();
+}
+
+/**
+ * One single-shot reading of A0. Returns false if the converter stops answering;
+ * the library's readADC_SingleEnded() would wait forever in that case.
+ */
+static bool readAds(int16_t &raw) {
+  ads.startADCReading(ADS1X15_REG_CONFIG_MUX_SINGLE_0, /*continuous=*/false);
+  const uint32_t t0 = micros();
+  while (!ads.conversionComplete()) {
+    if (micros() - t0 > ADS_READ_TIMEOUT_US) return false;
+  }
+  raw = ads.getLastConversionResults();
+  return true;
+}
+
+/** Keep looking for a missing converter without blocking host commands for long. */
+static void retryAds() {
+  const uint32_t nowMs = millis();
+  if (adsReady || (nowMs - lastAdsRetryMs) < ADS_RETRY_MS) return;
+  adsRetryCount++;
+  if (adsRetryCount >= ADS_FULL_INIT_EVERY && !testWaveOn) {
+    adsRetryCount = 0;
+    adsReady = initAds1015();
+    if (!adsReady) startI2C(PIN_SDA, PIN_SCL, I2C_HZ);
+  } else {
+    adsReady = quickProbeAds();
+  }
+  lastAdsRetryMs = millis();
+  if (adsReady) {
+    adsRetryCount = 0;
+    diag("ADS1015 ready");
+    announceMode();
+  }
+  nextSampleUs = micros();
 }
 
 static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool leadOff) {
@@ -300,21 +352,30 @@ static void emitSample(uint32_t timestampUs, int16_t raw, float voltage, bool le
 #endif
 }
 
-static void fallbackSample(uint32_t timestampUs, bool leadOff) {
-  // Multi-tone mid-rail waveform so alpha/beta/theta bars all move without ADS1015.
+static void testWaveSample(uint32_t timestampUs, bool leadOff) {
+  // Same formula as fallbackSample() at tag study-version: repeats every 50 samples.
   const float dt = 1.0f / (float)SAMPLE_RATE_HZ;
-  fallbackPhase += 2.0f * (float)M_PI * 10.0f * dt;
-  if (fallbackPhase > 2.0f * (float)M_PI) {
-    fallbackPhase -= 2.0f * (float)M_PI;
+  testWavePhase += 2.0f * (float)M_PI * 10.0f * dt;
+  if (testWavePhase > 2.0f * (float)M_PI) {
+    testWavePhase -= 2.0f * (float)M_PI;
   }
   const float ac =
-      0.12f * sinf(fallbackPhase) +
-      0.06f * sinf(fallbackPhase * 2.0f) +
-      0.04f * sinf(fallbackPhase * 0.6f);
+      0.12f * sinf(testWavePhase) +
+      0.06f * sinf(testWavePhase * 2.0f) +
+      0.04f * sinf(testWavePhase * 0.6f);
   const float voltage = 1.65f + ac;
   const int16_t raw = (int16_t)lroundf((voltage / 4.096f) * 2048.0f);
   emitSample(timestampUs, raw, voltage, leadOff);
   sampleCount++;
+}
+
+static void setTestWave(bool on) {
+  if (on && !testWaveOn) testWavePhase = 0.0f;
+  testWaveOn = on;
+  diag(on ? "TEST WAVE ON - synthetic samples, not a measurement" : "test wave off");
+  announceMode();
+  if (!on && !adsReady) adsMissingError();
+  nextSampleUs = micros();
 }
 
 static void applyBuzzerOutput() {
@@ -383,13 +444,19 @@ static void pollHostCommands() {
       }
       hostLineBuf.trim();
       hostLineBuf.toLowerCase();
-      if (hostLineBuf == "buzz" || hostLineBuf.endsWith("cmd buzz") ||
-          hostLineBuf.indexOf("cmd buzz") >= 0) {
-        pulseBuzzerCue();
+      if (hostLineBuf.endsWith("cmd testwave on")) {
+        setTestWave(true);
+      } else if (hostLineBuf.endsWith("cmd testwave off")) {
+        setTestWave(false);
+      } else if (hostLineBuf.endsWith("cmd status")) {
+        announceMode();
       } else if (hostLineBuf.indexOf("cmd buzzhold") >= 0 || hostLineBuf == "buzzhold") {
+        // Checked before "cmd buzz", which is a prefix of it.
         // 3 s continuous HIGH on GPIO26 — measure ~3.3 V on the 1 kΩ ESP32 side with a meter.
         scheduleBuzzerMs(3000);
         diag("buzzer HOLD 3s — GPIO26 must read ~3.3V; 1k other end must be on that pin");
+      } else if (hostLineBuf == "buzz" || hostLineBuf.indexOf("cmd buzz") >= 0) {
+        pulseBuzzerCue();
       }
       hostLineBuf = "";
     } else if (hostLineBuf.length() < 64) {
@@ -408,17 +475,18 @@ static void delayService(uint32_t ms) {
   }
 }
 
-static void emitStatusHeartbeat() {
+static void emitStatus() {
   Serial.print(F("# status ads="));
   Serial.print(adsReady ? 1 : 0);
-  Serial.print(F(" fallback="));
-  Serial.print(adsFallbackMode ? 1 : 0);
+  Serial.print(F(" testwave="));
+  Serial.print(testWaveOn ? 1 : 0);
   Serial.print(F(" lead="));
   Serial.println(lastEmittedLeadOff ? 1 : 0);
 }
 
 static void updateLeadFeedback(bool leadOff) {
-  setStatusLED(!leadOff);
+  // Fast blink = converter missing. Otherwise the LED shows electrode contact only.
+  setStatusLED(adsReady ? !leadOff : ((millis() / LED_FAST_BLINK_MS) % 2) == 0);
   buzzerLeadHold = leadOff;
   if (!leadOff) {
     suppressLeadHoldUntilMs = 0;
@@ -428,14 +496,14 @@ static void updateLeadFeedback(bool leadOff) {
   }
   if (leadOff != prevLeadOff) {
     lastEmittedLeadOff = leadOff;
-    emitStatusHeartbeat();
+    emitStatus();
   }
   prevLeadOff = leadOff;
 }
 
 void setup() {
   initBuzzerGpio();
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
   delay(1000);
 
   // LO HIGH = lead off; pulldown = quiet when pins float before AD8232 drives them.
@@ -465,19 +533,17 @@ void setup() {
   delay(50);
 
   adsReady = initAds1015();
-  if (adsReady) {
-    adsFallbackMode = false;
-  } else {
+  if (!adsReady) {
     startI2C(PIN_SDA, PIN_SCL, I2C_HZ);
-    adsMissingHint();
-    startFallbackMode();
+    adsMissingError();
   }
+  announceMode();
 
   diag("Sample rate target: 500 Hz (ADS1015 conversion 1600 SPS)");
   Serial.println(F("# timestamp_us,raw,voltage,lead_off"));
 
   acquisitionEnabled = true;
-  setStatusLED(true);
+  lastAdsRetryMs = millis();
   nextSampleUs = micros();
   lastHeartbeatMs = millis();
   bootMs = millis();
@@ -496,16 +562,24 @@ void loop() {
     updateLeadFeedback(leadOff);
   }
 
+  retryAds();
+
   const uint32_t nowUs = micros();
-  if ((int32_t)(nowUs - nextSampleUs) >= 0) {
+  if ((adsReady || testWaveOn) && (int32_t)(nowUs - nextSampleUs) >= 0) {
     const bool leadOff = lastEmittedLeadOff;
-    if (adsReady) {
-      const int16_t raw = ads.readADC_SingleEnded(0);
-      const float voltage = ads.computeVolts(raw);
-      emitSample(nowUs, raw, voltage, leadOff);
-      sampleCount++;
+    if (testWaveOn) {
+      testWaveSample(nowUs, leadOff);
     } else {
-      fallbackSample(nowUs, leadOff);
+      int16_t raw = 0;
+      if (readAds(raw)) {
+        emitSample(nowUs, raw, ads.computeVolts(raw), leadOff);
+        sampleCount++;
+      } else {
+        adsReady = false;
+        lastAdsRetryMs = millis();
+        adsMissingError();
+        announceMode();
+      }
     }
 
     nextSampleUs += SAMPLE_INTERVAL_US;
@@ -519,21 +593,14 @@ void loop() {
     lastHeartbeatMs = nowMs;
     Serial.print(F("# heartbeat samples="));
     Serial.print(sampleCount);
-    if (adsFallbackMode) {
-      Serial.println(F(" mode=fallback"));
-      if ((nowMs - lastAdsQuickProbeMs) >= ADS_QUICK_PROBE_MS) {
-        lastAdsQuickProbeMs = nowMs;
-        if (quickProbeAds()) {
-          adsReady = true;
-          adsFallbackMode = false;
-          diag("ADS1015 recovered — switching to real ADC");
-        }
-      }
-    } else {
-      Serial.print(F(" mode=ads addr=0x"));
+    Serial.print(F(" mode="));
+    Serial.print(modeName());
+    if (adsReady) {
+      Serial.print(F(" addr=0x"));
       printHexAddr(adsI2cAddr);
-      Serial.println();
     }
-    emitStatusHeartbeat();
+    Serial.println();
+    if (!adsReady) adsMissingError();
+    emitStatus();
   }
 }

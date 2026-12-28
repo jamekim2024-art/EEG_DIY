@@ -1,3 +1,4 @@
+import { formatSource } from "../lib/sessions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiPost } from "../hooks/useLiveStream";
 import type { LivePayload } from "../types";
@@ -175,6 +176,7 @@ export function StatusPanel({
           ? "Checking…"
           : "Not detected",
     },
+    { label: "Signal source", ok: status.signal_source === "ads1015", text: formatSource(status.signal_source as string) },
     { label: "Sample rate", ok: true, text: `~${(status.sample_rate_hz as number) ?? 0} Hz` },
     { label: "Lead", ok: lead === "connected", text: lead },
     { label: "Quality", ok: quality >= 40, text: `${quality} (${qualityLabel})` },
@@ -199,7 +201,7 @@ export function StatusPanel({
             <li>GND → ESP32 GND (common with AD8232)</li>
             <li>SDA → GPIO<strong>21</strong>, SCL → GPIO<strong>22</strong></li>
             <li>ADDR → <strong>GND</strong> (address 0x48)</li>
-            <li>Signal: AD8232 OUT → 1 kΩ → ADS1015 A0 (+ 10 nF to GND)</li>
+            <li>Signal path to A0: TO CONFIRM (see docs/ADS1015_WIRING.md), 10 nF from A0 to GND</li>
           </ul>
           {status.i2c_diag ? (
             <p className="hint">

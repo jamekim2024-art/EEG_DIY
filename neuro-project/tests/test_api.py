@@ -58,6 +58,11 @@ def test_health(client):
         ("/api/experiment/start", {"protocol": "nope"}),
         ("/api/playback/load", {"session_id": "../../etc/passwd"}),
         ("/api/recording/start", {"participant_alias": "x" * 65}),
+        ("/api/recording/start", {}),
+        ("/api/recording/start", {"participant_alias": ""}),
+        ("/api/recording/start", {"participant_alias": "anonymous"}),
+        ("/api/experiment/start", {"protocol": "blink_response"}),
+        ("/api/recording/period", {"period": "lunch"}),
         ("/api/events", {"stimulus_type": "WHATEVER"}),
         ("/api/models/train", {"labels": {"abc": "NOT_A_LABEL"}}),
         ("/api/connect/demo", {"mode": "alpha", "unexpected": 1}),
@@ -73,9 +78,9 @@ def test_path_traversal_session_id_rejected(client):
 
 
 def test_settings_persist_and_bands(client):
-    r = client.put("/api/settings", json={"participant_alias": "  tester ", "enabled_bands": ["alpha", "theta"]})
+    r = client.put("/api/settings", json={"participant_alias": "  p07 ", "enabled_bands": ["alpha", "theta"]})
     assert r.status_code == 200
-    assert r.json()["participant_alias"] == "tester"
+    assert r.json()["participant_alias"] == "P07"
     assert client.get("/api/bands").json()["enabled"] == ["alpha", "theta"]
     saved = json.loads((DATA_DIR / "settings.json").read_text(encoding="utf-8"))
     assert saved["enabled_bands"] == ["alpha", "theta"]
@@ -87,12 +92,12 @@ def test_settings_persist_and_bands(client):
 
 
 def test_session_edit_export_delete(client):
-    _make_session("apiTestA", "alice")
-    _make_session("apiTestB", "bob")
+    _make_session("apiTestA", "P01")
+    _make_session("apiTestB", "P02")
 
-    r = client.patch("/api/sessions/apiTestA", json={"participant_alias": "alice2", "notes": "good run"})
+    r = client.patch("/api/sessions/apiTestA", json={"participant_alias": "P03", "notes": "good run"})
     assert r.status_code == 200
-    assert r.json()["participant_alias"] == "alice2"
+    assert r.json()["participant_alias"] == "P03"
     meta = json.loads((RAW_DIR / "apiTestA.json").read_text(encoding="utf-8"))
     assert meta["notes"] == "good run"
     assert client.patch("/api/sessions/missing1", json={"notes": "x"}).status_code == 404
@@ -113,8 +118,8 @@ def test_session_edit_export_delete(client):
 
 
 def test_cannot_delete_active_recording(client):
-    meta = client.post("/api/recording/start", json={"participant_alias": ""}).json()
-    assert meta["participant_alias"] == "anonymous"
+    meta = client.post("/api/recording/start", json={"participant_alias": "p01", "test_mode": True}).json()
+    assert meta["participant_alias"] == "P01"
     sid = meta["session_id"]
     try:
         assert client.delete(f"/api/sessions/{sid}").status_code == 400
@@ -130,7 +135,7 @@ def test_experiment_summary_end_to_end(client, monkeypatch):
 
     assert client.post("/api/connect/demo", json={"mode": "alpha"}).status_code == 200
     try:
-        r = client.post("/api/experiment/start", json={"protocol": "fast_api", "participant_alias": "sum"})
+        r = client.post("/api/experiment/start", json={"protocol": "fast_api", "participant_alias": "P01", "test_mode": True})
         assert r.status_code == 200, r.text
         sid = r.json()["session_id"]
         end = time.time() + 10
@@ -139,6 +144,9 @@ def test_experiment_summary_end_to_end(client, monkeypatch):
         assert not runtime.experiment.active
 
         summary = client.get("/api/experiment/summary").json()
+        while summary["status"] == "none" and time.time() < end:  # saved just after "active" clears
+            time.sleep(0.05)
+            summary = client.get("/api/experiment/summary").json()
         assert summary["status"] == "done"
         assert summary["session_id"] == sid
         assert summary["summary"]["total_trials"] == 2
@@ -159,10 +167,10 @@ def test_manual_recording_blocked_during_experiment(client, monkeypatch):
     slow = ProtocolConfig("slow_api", 5.0, 5.0, 5.0, 1, ["REST"])
     monkeypatch.setitem(mgr_mod.PROTOCOLS, "slow_api", slow)
     monkeypatch.setitem(__import__("backend.app.api.routes", fromlist=["PROTOCOLS"]).PROTOCOLS, "slow_api", slow)
-    assert client.post("/api/experiment/start", json={"protocol": "slow_api"}).status_code == 200
+    assert client.post("/api/experiment/start", json={"protocol": "slow_api", "participant_alias": "P01", "test_mode": True}).status_code == 200
     try:
         exp_sid = runtime.recording.session_id
-        assert client.post("/api/recording/start", json={}).status_code == 400
+        assert client.post("/api/recording/start", json={"participant_alias": "P01", "test_mode": True}).status_code == 400
         assert client.post("/api/recording/stop").status_code == 400
         assert runtime.recording.session_id == exp_sid
     finally:
@@ -172,12 +180,12 @@ def test_manual_recording_blocked_during_experiment(client, monkeypatch):
 
 def test_lifespan_shutdown_flushes_recording():
     with TestClient(app) as c:
-        sid = c.post("/api/recording/start", json={"participant_alias": "flush"}).json()["session_id"]
+        sid = c.post("/api/recording/start", json={"participant_alias": "P09", "test_mode": True}).json()["session_id"]
         assert runtime.recording.active
     # Leaving the context runs the lifespan shutdown -> runtime.shutdown().
     assert not runtime.recording.active
     meta = json.loads((RAW_DIR / f"{sid}.json").read_text(encoding="utf-8"))
-    assert meta["participant_alias"] == "flush" and meta["ended_at"]
+    assert meta["participant_alias"] == "P09" and meta["ended_at"]
 
 
 def test_unknown_api_route_is_404(client):

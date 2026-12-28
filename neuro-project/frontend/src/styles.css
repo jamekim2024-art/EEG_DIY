@@ -1274,3 +1274,25 @@ summary:focus-visible {
   color: var(--text-muted);
   margin-top: 2px;
 }
+
+/* Signal warnings */
+.test-mode-banner {
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1rem;
+  background: #b91c1c;
+  border: 3px solid #fecaca;
+  border-radius: var(--radius);
+  color: #fff;
+  text-align: center;
+}
+.test-mode-banner strong { font-size: clamp(1.4rem, 3vw, 2.1rem); line-height: 1.2; }
+.test-mode-banner p { margin: 0.4rem 0 0; font-size: 1.05rem; }
+.signal-alert {
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  background: #7f1d1d66;
+  border: 1px solid var(--err);
+  border-radius: var(--radius);
+  color: #fecaca;
+}
+.source-warn { color: var(--err); font-weight: 600; }

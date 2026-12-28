@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import type { LivePayload, SystemStatus } from "../types";
 import { apiPost, useLiveStream } from "../hooks/useLiveStream";
 import { PlaybackBanner } from "../components/PlaybackBanner";
+import { SignalWarnings } from "../components/SignalWarnings";
 import { useDashboardPrefs } from "../hooks/useDashboardPrefs";
 import { CollapsibleSection } from "../components/CollapsibleSection";
 import { TestingGuide } from "../components/TestingGuide";
@@ -18,6 +19,7 @@ export function DashboardPage() {
   const { prefs, setPrefs, toggleSection, resetSections } = useDashboardPrefs();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [autoStarted, setAutoStarted] = useState(false);
+  const [testMode, setTestMode] = useState(false); // never remembered between visits
   const toastId = useRef(0);
   const simulation = Boolean(status?.simulation_mode && !status?.playback_mode);
   const [searchParams] = useSearchParams();
@@ -114,6 +116,7 @@ export function DashboardPage() {
         </div>
       </header>
 
+      <SignalWarnings status={status} testMode={testMode} />
       <PlaybackBanner status={status} onMessage={pushToast} />
 
       {!hasTrace && !status?.playback_mode && !playbackQuery && (
@@ -133,6 +136,8 @@ export function DashboardPage() {
           onToggleSection={toggleSection}
           onResetSections={resetSections}
           onMessage={pushToast}
+          testMode={testMode}
+          onTestModeChange={setTestMode}
         />
 
         <section className="dash-main" aria-label="Live data">

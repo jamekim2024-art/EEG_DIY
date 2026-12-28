@@ -25,8 +25,10 @@ from backend.app.experiments.summary import load_summary
 from backend.app.firmware_upload import upload_esp32_firmware
 from backend.app.logging_setup import get_logger
 from backend.app.ml.train import train_and_select
+from backend.app.participants import clean_participant_code
 from backend.app.service import runtime
 from backend.app.signal_processing.band_settings import ALL_BAND_KEYS, get_enabled_bands, set_enabled_bands
+from backend.app.storage.recordings import check_csv_repetition
 from backend.app.storage.session_paths import session_csv_path, session_exists, session_meta_path
 from backend.app.storage.settings_store import settings_store
 
@@ -68,12 +70,13 @@ class DemoRequest(_Strict):
 
 
 class ParticipantMixin(_Strict):
-    participant_alias: str = Field(default="anonymous", max_length=64)
+    participant_alias: str = Field(max_length=64)  # a code such as P01, never a name
+    test_mode: bool = False
 
     @field_validator("participant_alias")
     @classmethod
     def _alias(cls, v: str) -> str:
-        return _clean_text(v, default="anonymous")
+        return clean_participant_code(v)
 
 
 class RecordingStartRequest(ParticipantMixin):
@@ -112,6 +115,14 @@ class RecordingLabelRequest(_Strict):
     label: RecordingLabel
 
 
+class RecordingPeriodRequest(_Strict):
+    period: Literal["", "baseline", "after_condition", "after_nap"]
+
+
+class TestWaveRequest(_Strict):
+    on: bool
+
+
 class PlaybackRequest(_Strict):
     session_id: str = Field(pattern=SESSION_ID_RE)
 
@@ -129,7 +140,7 @@ class SessionUpdateRequest(_Strict):
     @field_validator("participant_alias")
     @classmethod
     def _alias(cls, v: Optional[str]) -> Optional[str]:
-        return None if v is None else _clean_text(v, default="anonymous")
+        return None if v is None else clean_participant_code(v)
 
     @field_validator("notes")
     @classmethod
@@ -152,7 +163,7 @@ class SettingsUpdateRequest(_Strict):
     @field_validator("participant_alias")
     @classmethod
     def _alias(cls, v: Optional[str]) -> Optional[str]:
-        return None if v is None else _clean_text(v, default="anonymous")
+        return None if v is None else clean_participant_code(v)
 
     @field_validator("default_protocol")
     @classmethod
@@ -322,7 +333,7 @@ def recording_start(req: RecordingStartRequest):
         if runtime.experiment.active:
             # The experiment owns the open recording; replacing it would drop its labels.
             raise ValueError("A guided experiment is recording — stop the experiment first")
-        meta = runtime.recording.start(req.participant_alias, req.protocol, req.notes)
+        meta = runtime.start_recording(req.participant_alias, req.protocol, req.notes, req.test_mode)
         settings_store.update({"participant_alias": req.participant_alias})
         return meta.to_dict()
     except Exception as exc:
@@ -362,6 +373,24 @@ def recording_label(req: RecordingLabelRequest):
         return {"label": label}
     except Exception as exc:
         raise to_http_error(exc, action="Recording label") from exc
+
+
+@router.post("/recording/period")
+def recording_period(req: RecordingPeriodRequest):
+    """Mark the start of a study period; an empty period ends the current one."""
+    try:
+        return {"period": req.period, "periods": runtime.recording.set_period(req.period)}
+    except Exception as exc:
+        raise to_http_error(exc, action="Recording period") from exc
+
+
+@router.post("/testwave")
+def test_wave(req: TestWaveRequest):
+    try:
+        runtime.set_test_wave(req.on)
+        return {"ok": True, "on": req.on}
+    except Exception as exc:
+        raise to_http_error(exc, action="Test wave") from exc
 
 
 # ---- sessions ----------------------------------------------------------------
@@ -423,6 +452,18 @@ def get_session(session_id: SessionId):
         return session_training_row(session_id)
     except Exception as exc:
         raise to_http_error(exc, action="Session") from exc
+
+
+@router.get("/sessions/{session_id}/signal-check")
+def session_signal_check(session_id: SessionId):
+    """Does this saved recording, old or new, repeat every fixed number of samples?"""
+    try:
+        path = session_csv_path(session_id)
+        if not path.exists():
+            raise FileNotFoundError(f"Session not found: {session_id}")
+        return {"session_id": session_id, **check_csv_repetition(path)}
+    except Exception as exc:
+        raise to_http_error(exc, action="Signal check") from exc
 
 
 @router.patch("/sessions/{session_id}")
@@ -577,7 +618,7 @@ def experiment_protocols():
 @router.post("/experiment/start")
 def experiment_start(req: ExperimentStartRequest):
     try:
-        state = runtime.start_experiment(req.protocol, req.participant_alias)
+        state = runtime.start_experiment(req.protocol, req.participant_alias, req.test_mode)
         settings_store.update({"participant_alias": req.participant_alias, "default_protocol": req.protocol})
         return state
     except Exception as exc:

@@ -9,12 +9,13 @@ from typing import Any, Dict
 
 from backend.app.config import DATA_DIR
 from backend.app.logging_setup import get_logger
+from backend.app.participants import is_participant_code
 
 log = get_logger(__name__)
 
 DEFAULTS: Dict[str, Any] = {
     "enabled_bands": ["alpha", "beta", "delta", "gamma", "theta"],
-    "participant_alias": "anonymous",
+    "participant_alias": "",
     "serial_port": None,
     "demo_mode": "alpha",
     "default_protocol": "all_states",
@@ -39,6 +40,8 @@ class SettingsStore:
             return
         if isinstance(raw, dict):
             self._data.update({k: v for k, v in raw.items() if k in DEFAULTS})
+            if not is_participant_code(self._data["participant_alias"]):
+                self._data["participant_alias"] = ""  # older versions stored names here
 
     def get(self) -> Dict[str, Any]:
         with self._lock:

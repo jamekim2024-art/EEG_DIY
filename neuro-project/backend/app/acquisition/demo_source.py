@@ -11,6 +11,7 @@ from typing import Callable, Optional
 from backend.app.acquisition.base_source import BaseSignalSource
 from backend.app.acquisition.parser import Sample
 from backend.app.acquisition.sample_buffer import SampleBuffer
+from backend.app.acquisition.signal_source import DEMO
 from backend.app.config import config
 
 
@@ -165,6 +166,7 @@ class DemoSyntheticSource(BaseSignalSource):
                 raw_adc=raw,
                 voltage=v,
                 lead_off=False,
+                source=DEMO,
             )
             self.buffer.append(sample)
             if self.on_sample:
