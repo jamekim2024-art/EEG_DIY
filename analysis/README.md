@@ -58,4 +58,4 @@ How they were identified:
 - **Firmware waves:** compared with the formulas in `main.cpp`. The +/- 0.04 V wave is in commit 859e3d8 and the +/- 0.00016 V wave in commit 5257d77.
 - **Made by software:** `95d5310e9006`, `e00eab364005` and `fba7594a062b` have time steps of 2000 microseconds with almost no variation, unlike the ESP32 files. This is an inference; the files do not name their source.
 
-**TO CONFIRM:** whether these are the study's files. Commit c6a95ac added saved feature files for 22 other sessions. Their recordings are not on this computer, and the feature files hold no data windows, so their content could not be checked.
+These are not the study's files (confirmed by the researcher on 30 December 2026). **TO CONFIRM:** what the study's recordings contain. Commit c6a95ac added saved feature files for 22 other sessions. Their recordings are not on this computer, and the feature files hold no data windows, so their content could not be checked. Whether those 22 sessions are the study's recordings is also TO CONFIRM.

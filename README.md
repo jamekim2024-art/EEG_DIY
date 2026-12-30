@@ -42,7 +42,7 @@ Firmware, backend and dashboard are in [neuro-project](neuro-project/README.md).
 
 ### Study version
 
-The paper describes the code at tag `study-version` (commit 9181364). No body signal was found in the 21 recording files on the project computer: they hold test waves, software signals or no usable data. Whether they are the study's files is TO CONFIRM. See [analysis/README.md](analysis/README.md) and the Build status in [EEG_Hardware_Cursor.md](EEG_Hardware_Cursor.md).
+The paper describes the code at tag `study-version` (commit 9181364). No body signal was found in the 21 recording files on the project computer: they hold test waves, software signals or no usable data. They are not the study's files, which are stored elsewhere; what those contain is TO CONFIRM. See [analysis/README.md](analysis/README.md) and the Build status in [EEG_Hardware_Cursor.md](EEG_Hardware_Cursor.md).
 
 ### Folders
 
