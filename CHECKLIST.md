@@ -4,7 +4,7 @@
 >
 > **What has changed since the audit**
 > - **Participants:** 20 were planned, reduced to 16 because of electrode cost. Recordings were saved for 14 adults, including the researcher. No recording was saved for the other two.
-> - **Recordings:** all 21 saved recordings contain the firmware test wave, because the ADS1015 was not detected. This affects every row that treats a recording as a body signal.
+> - **Recordings:** the 21 files on the project computer were checked in full on 30 December 2026. 8 hold a firmware test wave, 5 a signal made by software and 8 no usable data; none shows a body signal ([file list](analysis/README.md)). Whether these are the files of the 14 adults is TO CONFIRM. This affects every row that treats a recording as a body signal.
 > - **Study values:** the values in the study tables and charts are simulated, not measured. See [analysis/README.md](analysis/README.md).
 > - **Power:** the laptop ran on battery with the charger not connected. The circuit has no electrical isolation. The safety warning below still applies.
 > - **Hardware contract:** now revision 2, with a Build status section ([EEG_Hardware_Cursor.md](EEG_Hardware_Cursor.md)).
